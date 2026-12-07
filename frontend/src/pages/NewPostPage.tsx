@@ -1,0 +1,151 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, LanguageCode, PhotoItem, TemplateItem } from "../api";
+
+export function NewPostPage() {
+  const navigate = useNavigate();
+  const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const [templates, setTemplates] = useState<TemplateItem[]>([]);
+  const [selectedPhotoId, setSelectedPhotoId] = useState("");
+  const [selectedTemplate, setSelectedTemplate] = useState("");
+  const [language, setLanguage] = useState<LanguageCode>("en");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [ph, tpl] = await Promise.all([api.listPhotos(), api.listTemplates()]);
+        setPhotos(ph);
+        setTemplates(tpl);
+        if (ph[0]) setSelectedPhotoId(ph[0].id);
+        if (tpl[0]) setSelectedTemplate(tpl[0].slug);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load photos/templates");
+      }
+    })();
+  }, []);
+
+  const onUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const created = await api.uploadPhoto(file);
+      setPhotos((prev) => [created, ...prev]);
+      setSelectedPhotoId(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const onGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPhotoId) {
+      setError("Please upload or select a product photo first.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const post = await api.createPost({
+        photo_id: selectedPhotoId,
+        description,
+        template_id: selectedTemplate || undefined,
+        language,
+      });
+      navigate(`/posts/${post.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Generation failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="page-container">
+      <h2>Create New Post</h2>
+      {error && <div className="error-box">{error}</div>}
+
+      <form onSubmit={onGenerate}>
+        <div className="card">
+          <div className="field">
+            <label>1. Upload or Pick a Real Product Photo</label>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={onUploadPhoto}
+              disabled={uploading}
+            />
+            {uploading && <p style={{ fontSize: "0.85rem" }}>Uploading & optimizing photo...</p>}
+          </div>
+
+          {photos.length > 0 && (
+            <div className="photo-grid">
+              {photos.map((p) => (
+                <div
+                  key={p.id}
+                  className={`photo-thumb ${selectedPhotoId === p.id ? "selected" : ""}`}
+                  onClick={() => setSelectedPhotoId(p.id)}
+                >
+                  <img src={p.url} alt={p.original_filename} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="field">
+            <label>2. What do you want to say?</label>
+            <textarea
+              className="textarea"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="e.g. Fresh UltraTech Cement stock arrived today, bulk & retail delivery in Khanna"
+              required
+            />
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label>Language</label>
+              <select
+                className="select"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as LanguageCode)}
+              >
+                <option value="en">English</option>
+                <option value="hi">Hindi (हिंदी)</option>
+                <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Template</label>
+              <select
+                className="select"
+                value={selectedTemplate}
+                onChange={(e) => setSelectedTemplate(e.target.value)}
+              >
+                {templates.map((t) => (
+                  <option key={t.slug} value={t.slug}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <button className="btn btn-primary" type="submit" disabled={busy} style={{ width: "100%" }}>
+            {busy ? "Generating post..." : "Generate Branded Post"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -1,0 +1,172 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, BrandProfile, LanguageCode } from "../api";
+
+export function OnboardingPage() {
+  const navigate = useNavigate();
+  const [shopName, setShopName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [tagline, setTagline] = useState("");
+  const [languages, setLanguages] = useState<LanguageCode[]>(["en"]);
+  const [brand, setBrand] = useState<BrandProfile | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [s, b] = await Promise.all([api.getShop(), api.getBrand()]);
+        setShopName(s.name);
+        setPhone(b.phone || s.phone);
+        setAddress(b.address || s.address);
+        setTagline(b.tagline || s.tagline);
+        setLanguages(b.languages.length ? b.languages : ["en"]);
+        setBrand(b);
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "Failed to load profile");
+      }
+    })();
+  }, []);
+
+  const toggleLang = (lang: LanguageCode) => {
+    setLanguages((prev) =>
+      prev.includes(lang)
+        ? prev.length > 1
+          ? prev.filter((l) => l !== lang)
+          : prev
+        : [...prev, lang]
+    );
+  };
+
+  const onLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErr(null);
+    try {
+      const res = await api.uploadLogo(file);
+      setBrand((prev) =>
+        prev
+          ? {
+              ...prev,
+              logo_key: res.logo_key,
+              logo_url: res.logo_url,
+              primary_color: res.primary_color,
+              secondary_color: res.secondary_color,
+              accent_color: res.accent_color,
+              on_primary: res.on_primary,
+              on_secondary: res.on_secondary,
+            }
+          : prev
+      );
+      setMsg("Logo uploaded and brand colors extracted!");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Logo upload failed");
+    }
+  };
+
+  const onSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    try {
+      await api.updateShop({ name: shopName, phone, address, tagline, languages });
+      if (brand) {
+        await api.updateBrand({
+          phone,
+          address,
+          tagline,
+          languages,
+          primary_color: brand.primary_color,
+          secondary_color: brand.secondary_color,
+          accent_color: brand.accent_color,
+        });
+      }
+      navigate("/");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Save failed");
+    }
+  };
+
+  return (
+    <div className="page-container">
+      <h2>Shop Onboarding</h2>
+      {err && <div className="error-box">{err}</div>}
+      {msg && <div className="card" style={{ background: "var(--ok-bg)" }}>{msg}</div>}
+
+      <form onSubmit={onSave} className="card">
+        <div className="field">
+          <label>Shop Name</label>
+          <input className="input" value={shopName} onChange={(e) => setShopName(e.target.value)} required />
+        </div>
+        <div className="grid-2">
+          <div className="field">
+            <label>Phone Number</label>
+            <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765-43210" />
+          </div>
+          <div className="field">
+            <label>Tagline</label>
+            <input className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} />
+          </div>
+        </div>
+        <div className="field">
+          <label>Address</label>
+          <input className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
+        </div>
+
+        <div className="field">
+          <label>Post Languages</label>
+          <div className="chip-row">
+            {(["en", "hi", "pa"] as LanguageCode[]).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                className={`btn btn-sm ${languages.includes(lang) ? "btn-primary" : ""}`}
+                onClick={() => toggleLang(lang)}
+              >
+                {lang === "en" ? "English" : lang === "hi" ? "हिंदी (Hindi)" : "ਪੰਜਾਬੀ (Punjabi)"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Upload Shop Logo (auto-extracts brand colors)</label>
+          <input type="file" accept="image/png,image/jpeg,image/webp" onChange={onLogoUpload} />
+        </div>
+
+        {brand && (
+          <div className="color-swatch-row" style={{ marginBottom: "1rem" }}>
+            <label>
+              Primary{" "}
+              <input
+                type="color"
+                value={brand.primary_color}
+                onChange={(e) => setBrand({ ...brand, primary_color: e.target.value })}
+              />
+            </label>
+            <label>
+              Secondary{" "}
+              <input
+                type="color"
+                value={brand.secondary_color}
+                onChange={(e) => setBrand({ ...brand, secondary_color: e.target.value })}
+              />
+            </label>
+            <label>
+              Accent{" "}
+              <input
+                type="color"
+                value={brand.accent_color}
+                onChange={(e) => setBrand({ ...brand, accent_color: e.target.value })}
+              />
+            </label>
+          </div>
+        )}
+
+        <button className="btn btn-primary" type="submit">
+          Save & Go to Dashboard
+        </button>
+      </form>
+    </div>
+  );
+}
