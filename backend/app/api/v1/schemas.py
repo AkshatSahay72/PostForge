@@ -165,6 +165,25 @@ class PostCreateRequest(BaseModel):
     language: Literal["en", "hi", "pa"] = "en"
 
 
+class PostReviseRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=400)
+
+
+class PostAdjustRequest(BaseModel):
+    action: Literal[
+        "bigger_text",
+        "smaller_text",
+        "move_headline_top",
+        "move_headline_bottom",
+        "change_template",
+        "toggle_overlay",
+        "change_language",
+        "cycle_color_scheme",
+    ]
+    template_id: str | None = None
+    language: Literal["en", "hi", "pa"] | None = None
+
+
 class PostVersionResponse(BaseModel):
     id: uuid.UUID
     version_number: int

@@ -1,0 +1,173 @@
+import json
+
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.llm.base import LLMProvider, LLMProviderError, LLMRateLimitError
+from app.llm.schemas import AdjustAction, RenderPatch
+from app.models import LLMUsageLog, Shop, Template
+from app.renderer.layout import SIZE_ORDER
+from app.renderer.schemas import LanguageCode, RenderConfig
+from app.services.post_generation import check_daily_quota
+
+REVISE_SYSTEM_PROMPT = """Return ONLY a JSON patch of CHANGED fields (never return unchanged fields):
+{
+  "template_id": "<optional slug>",
+  "photo": {"fit": "cover|contain", "focus": {"x": 0.5, "y": 0.5}},
+  "texts_upsert": [{"zone": "<zone>", "text": "<new text>", "size": "small|medium|large|xlarge", "language": "en|hi|pa"}],
+  "texts_remove": ["<zone_name>"],
+  "style": {"overlay": "none|gradient_bottom|band", "color_scheme": "default|inverted|accent"}
+}
+Rules:
+- Include ONLY keys that need to change based on the user's feedback.
+- NEVER output raw x, y, width, or height on texts or style."""
+
+MAX_REVISIONS_PER_POST = 5
+
+
+def apply_render_patch(
+    current: RenderConfig,
+    patch: RenderPatch,
+    valid_template_slugs: set[str],
+) -> RenderConfig:
+    """Apply a validated RenderPatch onto an existing RenderConfig."""
+    data = current.model_dump()
+
+    if patch.template_id and patch.template_id in valid_template_slugs:
+        data["template_id"] = patch.template_id
+
+    if patch.photo is not None:
+        if patch.photo.fit is not None:
+            data["photo"]["fit"] = patch.photo.fit
+        if patch.photo.focus is not None:
+            data["photo"]["focus"] = patch.photo.focus.model_dump()
+
+    if patch.style is not None:
+        if patch.style.overlay is not None:
+            data["style"]["overlay"] = patch.style.overlay
+        if patch.style.color_scheme is not None:
+            data["style"]["color_scheme"] = patch.style.color_scheme
+
+    texts_by_zone: dict[str, dict] = {t["zone"]: dict(t) for t in data["texts"]}
+    if patch.texts_remove:
+        for z in patch.texts_remove:
+            texts_by_zone.pop(z, None)
+    if patch.texts_upsert:
+        for item in patch.texts_upsert:
+            texts_by_zone[item.zone] = item.model_dump()
+
+    data["texts"] = list(texts_by_zone.values())
+    return RenderConfig.model_validate(data)
+
+
+def revise_config_with_llm(
+    db: Session,
+    provider: LLMProvider,
+    shop: Shop,
+    templates: list[Template],
+    current_config: RenderConfig,
+    instruction: str,
+) -> tuple[RenderConfig, list[str] | None]:
+    """Ask the LLM for a minimal RenderPatch, apply it, and return the new RenderConfig."""
+    check_daily_quota(db, shop)
+    settings = get_settings()
+    valid_slugs = {t.slug for t in templates}
+
+    user_prompt = json.dumps(
+        {
+            "current_config": current_config.model_dump(),
+            "available_templates": sorted(valid_slugs),
+            "instruction": instruction.strip(),
+        },
+        ensure_ascii=False,
+    )
+
+    last_err: Exception | None = None
+    prompt_to_send = user_prompt
+    for attempt in range(2):
+        try:
+            res = provider.complete_json(
+                REVISE_SYSTEM_PROMPT,
+                prompt_to_send,
+                max_tokens=settings.groq_max_tokens,
+            )
+            db.add(
+                LLMUsageLog(
+                    shop_id=shop.id,
+                    action="revise",
+                    model=res.model,
+                    prompt_tokens=res.prompt_tokens,
+                    completion_tokens=res.completion_tokens,
+                    total_tokens=res.total_tokens,
+                    cached=False,
+                )
+            )
+            patch = RenderPatch.model_validate_json(res.content)
+            updated = apply_render_patch(current_config, patch, valid_slugs)
+            return updated, patch.captions
+        except LLMRateLimitError:
+            raise
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            last_err = exc
+            if attempt == 0:
+                prompt_to_send = f"{user_prompt}\n\nFix invalid JSON patch error: {str(exc)[:250]}"
+        except LLMProviderError as exc:
+            last_err = exc
+            break
+
+    raise ValueError(f"Could not apply revision: {last_err}")
+
+
+def apply_quick_adjust(
+    current: RenderConfig,
+    action: AdjustAction,
+    *,
+    template_id: str | None = None,
+    language: LanguageCode | None = None,
+    valid_template_slugs: set[str] | None = None,
+) -> RenderConfig:
+    """Deterministic no-LLM JSON edit for quick-adjust UI buttons."""
+    data = current.model_dump()
+
+    if action in ("bigger_text", "smaller_text"):
+        step = 1 if action == "bigger_text" else -1
+        for item in data["texts"]:
+            if item["zone"] in ("headline", "headline_top", "subtext", "subtext_top"):
+                idx = SIZE_ORDER.index(item["size"])
+                new_idx = max(0, min(len(SIZE_ORDER) - 1, idx + step))
+                item["size"] = SIZE_ORDER[new_idx]
+
+    elif action == "move_headline_top":
+        for item in data["texts"]:
+            if item["zone"] == "headline":
+                item["zone"] = "headline_top"
+            elif item["zone"] == "subtext":
+                item["zone"] = "subtext_top"
+
+    elif action == "move_headline_bottom":
+        for item in data["texts"]:
+            if item["zone"] == "headline_top":
+                item["zone"] = "headline"
+            elif item["zone"] == "subtext_top":
+                item["zone"] = "subtext"
+
+    elif action == "change_template":
+        if template_id and (not valid_template_slugs or template_id in valid_template_slugs):
+            data["template_id"] = template_id
+
+    elif action == "toggle_overlay":
+        cycle = ["none", "gradient_bottom", "band"]
+        cur = data["style"]["overlay"]
+        data["style"]["overlay"] = cycle[(cycle.index(cur) + 1) % len(cycle)]
+
+    elif action == "cycle_color_scheme":
+        cycle = ["default", "inverted", "accent"]
+        cur = data["style"]["color_scheme"]
+        data["style"]["color_scheme"] = cycle[(cycle.index(cur) + 1) % len(cycle)]
+
+    elif action == "change_language" and language is not None:
+        for item in data["texts"]:
+            item["language"] = language
+
+    return RenderConfig.model_validate(data)

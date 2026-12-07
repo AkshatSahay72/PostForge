@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_shop_id, get_llm_provider, get_r2_storage, make_tenant_repo
 from app.api.v1.brand import _get_or_create_brand
-from app.api.v1.schemas import PostCreateRequest, PostResponse
+from app.api.v1.schemas import (
+    PostAdjustRequest,
+    PostCreateRequest,
+    PostResponse,
+    PostReviseRequest,
+    PostVersionResponse,
+)
 from app.api.v1.templates import _ensure_starter_templates
 from app.core.database import get_db
 from app.llm.base import LLMProvider, LLMRateLimitError
@@ -20,6 +26,11 @@ from app.services.post_generation import (
     brand_model_to_spec,
     generate_layout_and_captions,
     template_model_to_spec,
+)
+from app.services.post_revision import (
+    MAX_REVISIONS_PER_POST,
+    apply_quick_adjust,
+    revise_config_with_llm,
 )
 from app.storage.r2 import R2Storage, build_shop_object_key
 
@@ -270,3 +281,269 @@ def download_post(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="postforge_{post.id}.{ext}"'},
     )
+
+
+def _save_new_version(
+    db: Session,
+    storage: R2Storage,
+    shop_id: uuid.UUID,
+    post: Post,
+    new_config: RenderConfig,
+    instruction: str,
+    *,
+    increment_revision: bool = False,
+) -> PostVersion:
+    shop = db.get(Shop, shop_id)
+    brand = _get_or_create_brand(db, shop_id)
+    photo = make_tenant_repo(db, Photo, shop_id).get(post.photo_id)
+    tpl = db.execute(
+        select(Template)
+        .where(Template.slug == new_config.template_id)
+        .where(or_(Template.shop_id.is_(None), Template.shop_id == shop_id))
+    ).scalar_one_or_none()
+    if tpl is None:
+        tpl = db.get(Template, post.template_id)
+    if shop is None or photo is None or tpl is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post assets not found")
+
+    render_key, warnings_json = _render_and_store_preview(
+        storage=storage,
+        shop_id=shop_id,
+        shop=shop,
+        brand=brand,
+        template_model=tpl,
+        photo_model=photo,
+        config=new_config,
+    )
+
+    max_ver = db.execute(
+        select(PostVersion.version_number)
+        .where(PostVersion.shop_id == shop_id)
+        .where(PostVersion.post_id == post.id)
+        .order_by(PostVersion.version_number.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    next_ver = (max_ver or post.current_version) + 1
+
+    post.template_id = tpl.id
+    post.current_version = next_ver
+    if increment_revision:
+        post.revision_count += 1
+
+    ver = PostVersion(
+        shop_id=shop_id,
+        post_id=post.id,
+        version_number=next_ver,
+        config_json=new_config.model_dump(),
+        rendered_image_key=render_key,
+        instruction=instruction,
+        warnings=warnings_json,
+    )
+    db.add(ver)
+    db.commit()
+    db.refresh(post)
+    db.refresh(ver)
+    return ver
+
+
+@router.post("/{post_id}/revise", response_model=PostResponse)
+def revise_post(
+    post_id: uuid.UUID,
+    payload: PostReviseRequest,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+    llm: LLMProvider = Depends(get_llm_provider),
+) -> PostResponse:
+    post = make_tenant_repo(db, Post, shop_id).get(post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+    if post.revision_count >= MAX_REVISIONS_PER_POST:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Maximum {MAX_REVISIONS_PER_POST} AI revisions reached for this post. Use quick-adjust buttons or create a new post.",
+        )
+
+    ver = _get_version(db, shop_id, post.id, post.current_version)
+    if ver is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Current version not found")
+
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shop not found")
+
+    _ensure_starter_templates(db)
+    templates = list(
+        db.execute(
+            select(Template)
+            .where(Template.is_active.is_(True))
+            .where(or_(Template.shop_id.is_(None), Template.shop_id == shop_id))
+        )
+        .scalars()
+        .all()
+    )
+
+    current_config = RenderConfig.model_validate(ver.config_json)
+    try:
+        new_config, new_captions = revise_config_with_llm(
+            db=db,
+            provider=llm,
+            shop=shop,
+            templates=templates,
+            current_config=current_config,
+            instruction=payload.instruction,
+        )
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if new_captions:
+        post.captions = new_captions
+
+    new_ver = _save_new_version(
+        db,
+        storage,
+        shop_id,
+        post,
+        new_config,
+        instruction=payload.instruction,
+        increment_revision=True,
+    )
+    return _to_post_response(post, new_ver, storage)
+
+
+@router.post("/{post_id}/adjust", response_model=PostResponse)
+def adjust_post(
+    post_id: uuid.UUID,
+    payload: PostAdjustRequest,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> PostResponse:
+    post = make_tenant_repo(db, Post, shop_id).get(post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    ver = _get_version(db, shop_id, post.id, post.current_version)
+    if ver is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Current version not found")
+
+    _ensure_starter_templates(db)
+    valid_slugs = set(
+        db.execute(
+            select(Template.slug)
+            .where(Template.is_active.is_(True))
+            .where(or_(Template.shop_id.is_(None), Template.shop_id == shop_id))
+        )
+        .scalars()
+        .all()
+    )
+
+    current_config = RenderConfig.model_validate(ver.config_json)
+    new_config = apply_quick_adjust(
+        current_config,
+        payload.action,
+        template_id=payload.template_id,
+        language=payload.language,
+        valid_template_slugs=valid_slugs,
+    )
+    new_ver = _save_new_version(
+        db,
+        storage,
+        shop_id,
+        post,
+        new_config,
+        instruction=f"adjust:{payload.action}",
+        increment_revision=False,
+    )
+    return _to_post_response(post, new_ver, storage)
+
+
+@router.get("/{post_id}/versions", response_model=list[PostVersionResponse])
+def list_post_versions(
+    post_id: uuid.UUID,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> list[PostVersionResponse]:
+    post = make_tenant_repo(db, Post, shop_id).get(post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    versions = (
+        db.execute(
+            select(PostVersion)
+            .where(PostVersion.shop_id == shop_id)
+            .where(PostVersion.post_id == post.id)
+            .order_by(PostVersion.version_number.desc())
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        PostVersionResponse(
+            id=v.id,
+            version_number=v.version_number,
+            config_json=v.config_json,
+            preview_url=storage.generate_presigned_url(v.rendered_image_key)
+            if v.rendered_image_key
+            else "",
+            instruction=v.instruction,
+            warnings=list(v.warnings),
+            created_at=v.created_at,
+        )
+        for v in versions
+    ]
+
+
+@router.post("/{post_id}/restore/{version}", response_model=PostResponse)
+def restore_post_version(
+    post_id: uuid.UUID,
+    version: int,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> PostResponse:
+    post = make_tenant_repo(db, Post, shop_id).get(post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    target_ver = _get_version(db, shop_id, post.id, version)
+    if target_ver is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target version not found")
+
+    restored_config = RenderConfig.model_validate(target_ver.config_json)
+    new_ver = _save_new_version(
+        db,
+        storage,
+        shop_id,
+        post,
+        restored_config,
+        instruction=f"restore:v{version}",
+        increment_revision=False,
+    )
+    return _to_post_response(post, new_ver, storage)
+
+
+@router.post("/{post_id}/approve", response_model=PostResponse)
+def approve_post(
+    post_id: uuid.UUID,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> PostResponse:
+    post = make_tenant_repo(db, Post, shop_id).get(post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    post.status = "approved"
+    db.commit()
+    db.refresh(post)
+
+    ver = _get_version(db, shop_id, post.id, post.current_version)
+    if ver is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Current version not found")
+    return _to_post_response(post, ver, storage)
