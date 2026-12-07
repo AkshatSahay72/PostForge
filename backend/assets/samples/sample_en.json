@@ -1,0 +1,11 @@
+{
+  "template_id": "new_stock_v1",
+  "photo": {"zone": "photo_main", "fit": "cover", "focus": {"x": 0.5, "y": 0.4}},
+  "texts": [
+    {"zone": "badge", "text": "FRESH STOCK", "size": "small", "language": "en"},
+    {"zone": "headline", "text": "NEW ULTRATECH CEMENT ARRIVED", "size": "large", "language": "en"},
+    {"zone": "subtext", "text": "Bulk & retail delivery available across Khanna", "size": "medium", "language": "en"},
+    {"zone": "footer", "text": "Call: 98765-43210 | GT Road, Khanna", "size": "small", "language": "en"}
+  ],
+  "style": {"overlay": "gradient_bottom", "color_scheme": "default"}
+}

@@ -1,0 +1,108 @@
+import uuid
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_shop_id, get_r2_storage, make_tenant_repo
+from app.api.v1.schemas import PhotoResponse
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.models import Photo
+from app.renderer.image_utils import preprocess_uploaded_photo
+from app.storage.r2 import R2Storage, build_shop_object_key
+
+router = APIRouter(prefix="/photos", tags=["photos"])
+
+ALLOWED_PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _to_photo_response(photo: Photo, storage: R2Storage) -> PhotoResponse:
+    return PhotoResponse(
+        id=photo.id,
+        shop_id=photo.shop_id,
+        storage_key=photo.storage_key,
+        url=storage.generate_presigned_url(photo.storage_key),
+        original_filename=photo.original_filename,
+        content_type=photo.content_type,
+        size_bytes=photo.size_bytes,
+        width=photo.width,
+        height=photo.height,
+        created_at=photo.created_at,
+    )
+
+
+@router.post("", response_model=PhotoResponse, status_code=status.HTTP_201_CREATED)
+async def upload_photo(
+    file: UploadFile = File(...),
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> PhotoResponse:
+    settings = get_settings()
+    content_type = file.content_type or "application/octet-stream"
+    if content_type not in ALLOWED_PHOTO_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported photo file type. Use JPEG, PNG, or WebP.",
+        )
+
+    raw_bytes = await file.read()
+    try:
+        processed_bytes, width, height, final_ctype = preprocess_uploaded_photo(
+            raw_bytes,
+            max_upload_bytes=settings.max_upload_size_bytes,
+        )
+    except ValueError as exc:
+        code = (
+            status.HTTP_413_CONTENT_TOO_LARGE
+            if "exceeds max size" in str(exc)
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    key = build_shop_object_key(shop_id, "photos", file.filename or "photo.jpg")
+    storage.upload_bytes(key, processed_bytes, content_type=final_ctype)
+
+    repo = make_tenant_repo(db, Photo, shop_id)
+    photo = Photo(
+        shop_id=shop_id,
+        storage_key=key,
+        original_filename=file.filename or "photo.jpg",
+        content_type=final_ctype,
+        size_bytes=len(processed_bytes),
+        width=width,
+        height=height,
+    )
+    repo.add(photo)
+    db.commit()
+    db.refresh(photo)
+    return _to_photo_response(photo, storage)
+
+
+@router.get("", response_model=list[PhotoResponse])
+def list_photos(
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> list[PhotoResponse]:
+    repo = make_tenant_repo(db, Photo, shop_id)
+    photos = repo.list(limit=100, offset=0)
+    return [_to_photo_response(p, storage) for p in photos]
+
+
+@router.delete("/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_photo(
+    photo_id: uuid.UUID,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+) -> None:
+    repo = make_tenant_repo(db, Photo, shop_id)
+    photo = repo.get(photo_id)
+    if photo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
+
+    key = photo.storage_key
+    repo.delete(photo_id)
+    db.commit()
+    storage.delete_object(key)

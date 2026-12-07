@@ -1,0 +1,158 @@
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AcceptInviteRequest(BaseModel):
+    invite_code: str
+    email: str
+    password: str = Field(min_length=8)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    shop_id: uuid.UUID
+    role: str
+
+
+class UserMeResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    email: str
+    role: str
+    shop_name: str
+
+
+class AdminCreateShopRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    business_type: str = "retail"
+    phone: str = ""
+    address: str = ""
+    tagline: str = ""
+    tone: str = "trustworthy"
+    languages: list[Literal["en", "hi", "pa"]] = Field(default_factory=lambda: ["en"])
+    daily_llm_quota: int = Field(default=20, ge=1, le=500)
+    owner_email: str | None = None
+    owner_password: str | None = Field(default=None, min_length=8)
+    invite_expires_hours: int = Field(default=168, ge=1, le=720)
+
+
+class AdminCreateShopResponse(BaseModel):
+    shop_id: uuid.UUID
+    name: str
+    invite_code: str
+    owner_user_id: uuid.UUID | None = None
+
+
+class ShopUsageSummary(BaseModel):
+    shop_id: uuid.UUID
+    shop_name: str
+    daily_llm_quota: int
+    total_calls: int
+    total_tokens: int
+
+
+class ShopProfileResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    business_type: str
+    phone: str
+    address: str
+    tagline: str
+    tone: str
+    languages: list[str]
+    daily_llm_quota: int
+
+
+class ShopProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    business_type: str | None = None
+    phone: str | None = None
+    address: str | None = None
+    tagline: str | None = None
+    tone: str | None = None
+    languages: list[Literal["en", "hi", "pa"]] | None = None
+
+
+class BrandProfileResponse(BaseModel):
+    shop_id: uuid.UUID
+    logo_key: str | None = None
+    logo_url: str | None = None
+    primary_color: str
+    secondary_color: str
+    accent_color: str
+    on_primary: str
+    on_secondary: str
+    font_choice: str
+    languages: list[str]
+    phone: str
+    address: str
+    tagline: str
+    business_type: str
+    tone: str
+
+
+class BrandProfileUpdate(BaseModel):
+    primary_color: str | None = None
+    secondary_color: str | None = None
+    accent_color: str | None = None
+    font_choice: str | None = None
+    languages: list[Literal["en", "hi", "pa"]] | None = None
+    phone: str | None = None
+    address: str | None = None
+    tagline: str | None = None
+    business_type: str | None = None
+    tone: str | None = None
+
+    @field_validator("primary_color", "secondary_color", "accent_color")
+    @classmethod
+    def validate_hex(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned.startswith("#") or len(cleaned) != 7:
+            raise ValueError("Color must be in #RRGGBB format")
+        int(cleaned[1:], 16)
+        return cleaned.upper()
+
+
+class LogoUploadResponse(BaseModel):
+    logo_key: str
+    logo_url: str
+    primary_color: str
+    secondary_color: str
+    accent_color: str
+    on_primary: str
+    on_secondary: str
+
+
+class TemplateResponse(BaseModel):
+    id: uuid.UUID | None = None
+    shop_id: uuid.UUID | None = None
+    slug: str
+    name: str
+    description: str
+    width: int
+    height: int
+    zones: dict
+
+
+class PhotoResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    storage_key: str
+    url: str
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    width: int
+    height: int
+    created_at: datetime

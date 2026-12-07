@@ -1,0 +1,11 @@
+{
+  "template_id": "offer_banner_v1",
+  "photo": {"zone": "photo_main", "fit": "cover", "focus": {"x": 0.5, "y": 0.5}},
+  "texts": [
+    {"zone": "badge", "text": "विशेष ऑफर", "size": "small", "language": "hi"},
+    {"zone": "headline", "text": "ताज़ा सीमेंट और सरिया स्टॉक उपलब्ध", "size": "large", "language": "hi"},
+    {"zone": "subtext", "text": "थोक और खुदरा बिक्री - तेज़ होम डिलीवरी", "size": "medium", "language": "hi"},
+    {"zone": "footer", "text": "संपर्क: 98765-43210 | जीटी रोड, खन्ना", "size": "small", "language": "hi"}
+  ],
+  "style": {"overlay": "none", "color_scheme": "default"}
+}

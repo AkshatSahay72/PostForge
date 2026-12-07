@@ -1,0 +1,11 @@
+{
+  "template_id": "product_showcase_v1",
+  "photo": {"zone": "photo_main", "fit": "cover", "focus": {"x": 0.5, "y": 0.4}},
+  "texts": [
+    {"zone": "badge", "text": "ਨਵਾਂ ਸਟਾਕ", "size": "small", "language": "pa"},
+    {"zone": "headline", "text": "ਤਾਜ਼ਾ ਸੀਮਿੰਟ ਅਤੇ ਸਰੀਆ ਉਪਲਬਧ ਹੈ", "size": "large", "language": "pa"},
+    {"zone": "subtext", "text": "ਸਭ ਤੋਂ ਵਧੀਆ ਰੇਟ ਅਤੇ ਤੇਜ਼ ਡਿਲੀਵਰੀ", "size": "medium", "language": "pa"},
+    {"zone": "footer", "text": "ਫੋਨ: 98765-43210 | ਜੀ.ਟੀ. ਰੋਡ, ਖੰਨਾ", "size": "small", "language": "pa"}
+  ],
+  "style": {"overlay": "none", "color_scheme": "default"}
+}
