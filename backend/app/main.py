@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.rate_limit import SlidingWindowRateLimiter
 
 
 def create_app() -> FastAPI:
@@ -14,6 +15,10 @@ def create_app() -> FastAPI:
         debug=settings.debug,
     )
 
+    application.add_middleware(
+        SlidingWindowRateLimiter,
+        enabled=(settings.app_env != "test"),
+    )
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
