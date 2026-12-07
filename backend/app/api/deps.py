@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import decode_access_token
+from app.llm.base import LLMProvider
+from app.llm.groq_provider import GroqLLMProvider
 from app.models import User
 from app.repositories.base import TenantRepository
 from app.storage.r2 import R2Storage
@@ -73,6 +75,10 @@ def require_admin(
 
 def get_r2_storage() -> R2Storage:
     return R2Storage(settings=get_settings())
+
+
+def get_llm_provider() -> LLMProvider:
+    return GroqLLMProvider(settings=get_settings())
 
 
 def make_tenant_repo(db: Session, model: type, shop_id: uuid.UUID) -> TenantRepository:

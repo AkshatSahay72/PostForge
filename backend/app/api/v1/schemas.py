@@ -156,3 +156,38 @@ class PhotoResponse(BaseModel):
     width: int
     height: int
     created_at: datetime
+
+
+class PostCreateRequest(BaseModel):
+    photo_id: uuid.UUID
+    description: str = Field(min_length=1, max_length=600)
+    template_id: str | None = None
+    language: Literal["en", "hi", "pa"] = "en"
+
+
+class PostVersionResponse(BaseModel):
+    id: uuid.UUID
+    version_number: int
+    config_json: dict
+    preview_url: str
+    instruction: str
+    warnings: list[dict]
+    created_at: datetime
+
+
+class PostResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    photo_id: uuid.UUID
+    template_id: uuid.UUID
+    status: str
+    description: str
+    captions: list[str]
+    current_version: int
+    revision_count: int
+    preview_url: str
+    config_json: dict
+    warnings: list[dict]
+    used_fallback: bool = False
+    created_at: datetime
+    updated_at: datetime
