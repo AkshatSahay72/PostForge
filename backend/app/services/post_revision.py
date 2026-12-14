@@ -50,6 +50,11 @@ def apply_render_patch(
         if patch.style.color_scheme is not None:
             data["style"]["color_scheme"] = patch.style.color_scheme
 
+    for field in ("headline", "highlight_word", "subline", "badge_text", "price", "cta", "language"):
+        val = getattr(patch, field, None)
+        if val is not None:
+            data[field] = val
+
     texts_by_zone: dict[str, dict] = {t["zone"]: dict(t) for t in data["texts"]}
     if patch.texts_remove:
         for z in patch.texts_remove:
@@ -133,6 +138,9 @@ def apply_quick_adjust(
 
     if action in ("bigger_text", "smaller_text"):
         step = 1 if action == "bigger_text" else -1
+        cur_scale = data.get("text_scale", "large")
+        idx = SIZE_ORDER.index(cur_scale)
+        data["text_scale"] = SIZE_ORDER[max(0, min(len(SIZE_ORDER) - 1, idx + step))]
         for item in data["texts"]:
             if item["zone"] in ("headline", "headline_top", "subtext", "subtext_top"):
                 idx = SIZE_ORDER.index(item["size"])
@@ -140,6 +148,7 @@ def apply_quick_adjust(
                 item["size"] = SIZE_ORDER[new_idx]
 
     elif action == "move_headline_top":
+        data["headline_position"] = "top"
         for item in data["texts"]:
             if item["zone"] == "headline":
                 item["zone"] = "headline_top"
@@ -147,6 +156,7 @@ def apply_quick_adjust(
                 item["zone"] = "subtext_top"
 
     elif action == "move_headline_bottom":
+        data["headline_position"] = "default"
         for item in data["texts"]:
             if item["zone"] == "headline_top":
                 item["zone"] = "headline"
@@ -169,6 +179,7 @@ def apply_quick_adjust(
         data["style"]["color_scheme"] = cycle[(cycle.index(cur) + 1) % len(cycle)]
 
     elif action == "change_language" and language is not None:
+        data["language"] = language
         for item in data["texts"]:
             item["language"] = language
 

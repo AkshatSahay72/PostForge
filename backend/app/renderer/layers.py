@@ -77,7 +77,7 @@ def _extract_slot_texts(config: RenderConfig, brand: BrandSpec) -> list[TextItem
 
     lang: LanguageCode = "en"
     raw_lang = getattr(config, "language", "en")
-    if raw_lang in ("en", "hi", "pa"):
+    if raw_lang in ("en", "hi", "pa", "hinglish"):
         lang = raw_lang  # type: ignore[assignment]
 
     items: list[TextItemConfig] = []
@@ -91,7 +91,9 @@ def _extract_slot_texts(config: RenderConfig, brand: BrandSpec) -> list[TextItem
 
     headline = getattr(config, "headline", None)
     if headline:
-        items.append(TextItemConfig(zone="headline", text=headline, size="xlarge", language=lang))
+        hl_zone = "headline_top" if getattr(config, "headline_position", "default") == "top" else "headline"
+        hl_size = getattr(config, "text_scale", "xlarge")
+        items.append(TextItemConfig(zone=hl_zone, text=headline, size=hl_size, language=lang))
 
     subline = getattr(config, "subline", None)
     if subline:

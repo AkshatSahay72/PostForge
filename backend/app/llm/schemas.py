@@ -35,6 +35,13 @@ class RenderPatch(BaseModel):
 
     template_id: str | None = None
     photo: PhotoPatch | None = None
+    headline: str | None = None
+    highlight_word: str | None = None
+    subline: str | None = None
+    badge_text: str | None = None
+    price: str | None = None
+    cta: str | None = None
+    language: LanguageCode | None = None
     texts_upsert: list[TextItemConfig] | None = None
     texts_remove: list[str] | None = None
     style: StylePatch | None = None

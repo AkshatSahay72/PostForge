@@ -162,7 +162,7 @@ class PostCreateRequest(BaseModel):
     photo_id: uuid.UUID
     description: str = Field(min_length=1, max_length=600)
     template_id: str | None = None
-    language: Literal["en", "hi", "pa"] = "en"
+    language: Literal["en", "hi", "pa", "hinglish"] = "en"
 
 
 class PostReviseRequest(BaseModel):
@@ -181,7 +181,7 @@ class PostAdjustRequest(BaseModel):
         "cycle_color_scheme",
     ]
     template_id: str | None = None
-    language: Literal["en", "hi", "pa"] | None = None
+    language: Literal["en", "hi", "pa", "hinglish"] | None = None
 
 
 class PostVersionResponse(BaseModel):

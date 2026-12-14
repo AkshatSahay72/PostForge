@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 TextSize = Literal["small", "medium", "large", "xlarge"]
-LanguageCode = Literal["en", "hi", "pa"]
+LanguageCode = Literal["en", "hi", "pa", "hinglish"]
 OverlayStyle = Literal["none", "gradient_bottom", "band"]
 ColorScheme = Literal["default", "inverted", "accent"]
 ColorRole = Literal[
@@ -67,10 +67,52 @@ class RenderConfig(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    schema_version: int = 2
     template_id: str
     photo: PhotoConfig = Field(default_factory=PhotoConfig)
+    # v2 structured marketing copy slots
+    headline: str | None = None
+    highlight_word: str | None = None
+    subline: str | None = None
+    badge_text: str | None = None
+    price: str | None = None
+    cta: str | None = None
+    language: LanguageCode = "en"
+    headline_position: Literal["default", "top"] = "default"
+    text_scale: TextSize = "large"
+    # v1 legacy texts list (kept for backward compatibility with saved v1 configs)
     texts: list[TextItemConfig] = Field(default_factory=list)
     style: StyleConfig = Field(default_factory=StyleConfig)
+
+    @field_validator("headline")
+    @classmethod
+    def check_headline_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if len(cleaned.split()) > 6:
+            raise ValueError("headline must be at most 6 words")
+        return cleaned
+
+    @field_validator("badge_text")
+    @classmethod
+    def check_badge_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if len(cleaned.split()) > 3:
+            raise ValueError("badge_text must be at most 3 words")
+        return cleaned
+
+    @field_validator("subline")
+    @classmethod
+    def check_subline_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if len(cleaned.split()) > 10:
+            raise ValueError("subline must be at most 10 words")
+        return cleaned
 
 
 class ZoneSpec(BaseModel):
