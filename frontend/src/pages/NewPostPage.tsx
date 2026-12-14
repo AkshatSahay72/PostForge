@@ -49,6 +49,23 @@ export function NewPostPage() {
     }
   };
 
+  const onDeletePhoto = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setUploadError(null);
+    try {
+      await api.deletePhoto(id);
+      setPhotos((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        if (selectedPhotoId === id) {
+          setSelectedPhotoId(next[0]?.id || "");
+        }
+        return next;
+      });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Could not remove photo");
+    }
+  };
+
   const onGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPhotoId) {
@@ -103,9 +120,35 @@ export function NewPostPage() {
                 <div
                   key={p.id}
                   className={`photo-thumb ${selectedPhotoId === p.id ? "selected" : ""}`}
+                  style={{ position: "relative" }}
                   onClick={() => setSelectedPhotoId(p.id)}
                 >
                   <img src={p.url} alt={p.original_filename} />
+                  <button
+                    type="button"
+                    aria-label="Remove photo"
+                    title="Remove photo"
+                    onClick={(e) => onDeletePhoto(e, p.id)}
+                    style={{
+                      position: "absolute",
+                      top: 6,
+                      right: 6,
+                      width: 26,
+                      height: 26,
+                      borderRadius: "999px",
+                      border: "none",
+                      background: "rgba(15, 23, 42, 0.78)",
+                      color: "#ffffff",
+                      fontWeight: 700,
+                      fontSize: "0.9rem",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    ×
+                  </button>
                 </div>
               ))}
             </div>

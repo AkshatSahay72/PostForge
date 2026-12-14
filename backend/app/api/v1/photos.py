@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_shop_id, get_r2_storage, make_tenant_repo
@@ -120,7 +121,15 @@ def delete_photo(
     if photo is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
 
-    key = photo.storage_key
+    keys = [k for k in (photo.storage_key, photo.original_key, photo.cutout_key) if k]
     repo.delete(photo_id)
-    db.commit()
-    storage.delete_object(key)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This photo is used in an existing post, so it cannot be deleted.",
+        ) from exc
+    for k in keys:
+        storage.delete_object(k)
