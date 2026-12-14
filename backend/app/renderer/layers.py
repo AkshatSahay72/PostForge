@@ -12,6 +12,7 @@ from app.renderer.colors import (
 )
 from app.renderer.effects import (
     draw_diagonal_accent_band,
+    draw_phone_icon,
     draw_ribbon,
     draw_starburst,
     draw_subtle_dot_pattern,
@@ -488,6 +489,92 @@ def render_layered(
                 )
             canvas.alpha_composite(shape_layer)
 
+        if zone.name == "footer" and not config.texts:
+            # Structured 2-line footer: [Phone SVG icon] + large phone + shop name, address on line 2
+            f_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            f_draw = ImageDraw.Draw(f_layer)
+            f_bg = _sample_region_rgb(canvas, rect)
+            f_fg, _, _ = ensure_wcag_aa(palette["on_primary"], f_bg, palette, large_text=False)
+            min_phone_px = int(round(canvas_w * (34.0 / 1080.0)))
+            phone_str = (brand.phone or "").strip()
+            line1_text = f"{phone_str}  •  {brand.shop_name}" if phone_str else brand.shop_name
+            line1_fit = fit_text_in_box(
+                f_draw,
+                line1_text,
+                item.language,
+                brand.font_choice,
+                "medium",
+                canvas_w,
+                max(60, rect.width - 2 * pad_x - min_phone_px - 24),
+                max(24, int(rect.height * 0.56)),
+                is_display=True,
+            )
+            if line1_fit.font_size < min_phone_px and len(line1_fit.lines) == 1:
+                from app.renderer.layout import load_font
+
+                test_font = load_font(item.language, brand.font_choice, min_phone_px, is_display=True)
+                tb = f_draw.textbbox((0, 0), line1_text, font=test_font)
+                if (tb[2] - tb[0]) <= rect.width - 2 * pad_x - min_phone_px - 24:
+                    line1_fit.font = test_font
+                    line1_fit.font_size = min_phone_px
+                    line1_fit.line_height = int(round(min_phone_px * 1.2))
+                    line1_fit.text_width = int(tb[2] - tb[0])
+                    line1_fit.text_height = int(tb[3] - tb[1])
+
+            l1_str = line1_fit.lines[0] if line1_fit.lines else line1_text
+            tb1 = f_draw.textbbox((0, 0), l1_str, font=line1_fit.font)
+            l1_w = int(tb1[2] - tb1[0])
+            icon_sz = max(24, int(round(line1_fit.font_size * 0.95))) if phone_str else 0
+            icon_gap = 14 if phone_str else 0
+            total_l1_w = icon_sz + icon_gap + l1_w
+
+            addr_str = (brand.address or "").strip()
+            has_addr = bool(addr_str)
+            l1_y = rect.y1 + (int(rect.height * 0.16) if has_addr else max(8, (rect.height - line1_fit.font_size) // 2))
+
+            if zone.align == "left":
+                start_x = rect.x1 + int(round(0.055 * canvas_w))
+            elif zone.align == "right":
+                start_x = rect.x2 - int(round(0.055 * canvas_w)) - total_l1_w
+            else:
+                start_x = rect.x1 + max(pad_x, (rect.width - total_l1_w) // 2)
+
+            if phone_str:
+                draw_phone_icon(f_layer, (start_x, l1_y + 2), icon_sz, palette["secondary"])
+            f_draw.text(
+                (start_x + icon_sz + icon_gap, l1_y),
+                l1_str,
+                font=line1_fit.font,
+                fill=(*hex_to_rgb(f_fg), 255),
+            )
+
+            if has_addr:
+                addr_fit = fit_text_in_box(
+                    f_draw,
+                    addr_str,
+                    item.language,
+                    brand.font_choice,
+                    "small",
+                    canvas_w,
+                    max(60, rect.width - 2 * int(round(0.055 * canvas_w))),
+                    max(20, int(rect.height * 0.36)),
+                    is_display=False,
+                )
+                a_str = addr_fit.lines[0] if addr_fit.lines else addr_str
+                ab = f_draw.textbbox((0, 0), a_str, font=addr_fit.font)
+                aw = int(ab[2] - ab[0])
+                ax = (
+                    rect.x1 + int(round(0.055 * canvas_w))
+                    if zone.align == "left"
+                    else rect.x1 + max(pad_x, (rect.width - aw) // 2)
+                )
+                ay = l1_y + line1_fit.font_size + max(6, rect.height // 16)
+                f_draw.text((ax, ay), a_str, font=addr_fit.font, fill=(*hex_to_rgb(f_fg), 225))
+
+            canvas.alpha_composite(f_layer)
+            occupied_rects.append((zone.name, rect))
+            continue
+
         inner_w = max(40, rect.width - 2 * pad_x)
         inner_h = max(24, rect.height - 2 * pad_y)
         is_display = zone.kind in ("badge",) or zone.name in ("headline", "headline_top", "price")
@@ -631,8 +718,8 @@ def render_layered(
         canvas.alpha_composite(text_layer)
         occupied_rects.append((zone.name, rect))
 
-    # Layer 9: Shop Logo (top-left)
-    if logo_bytes and "logo" in template.zones:
+    # Layer 9: Shop Logo (top-left) or styled Shop Name text mark if no logo
+    if "logo" in template.zones:
         logo_z = template.zones["logo"]
         logo_rect = zone_to_rect(
             logo_z.x,
@@ -643,31 +730,66 @@ def render_layered(
             canvas_h,
             enforce_safe_margin=True,
         )
-        if logo_z.overlaps_photo:
-            pill_r = max(18, min(logo_rect.width, logo_rect.height) // 5)
-            canvas.alpha_composite(
-                soft_drop_shadow(
-                    canvas.size, (logo_rect.x1, logo_rect.y1, logo_rect.x2, logo_rect.y2), radius=pill_r, blur_radius=14, opacity=95
+        if logo_bytes:
+            if logo_z.overlaps_photo:
+                pill_r = max(18, min(logo_rect.width, logo_rect.height) // 5)
+                canvas.alpha_composite(
+                    soft_drop_shadow(
+                        canvas.size, (logo_rect.x1, logo_rect.y1, logo_rect.x2, logo_rect.y2), radius=pill_r, blur_radius=14, opacity=95
+                    )
                 )
+                pill = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+                ImageDraw.Draw(pill).rounded_rectangle(
+                    [(logo_rect.x1, logo_rect.y1), (logo_rect.x2, logo_rect.y2)],
+                    radius=pill_r,
+                    fill=(255, 255, 255, 235),
+                )
+                canvas.alpha_composite(pill)
+            pad_l = max(8, min(logo_rect.width, logo_rect.height) // 10)
+            with Image.open(io.BytesIO(logo_bytes)) as raw_logo:
+                logo = ImageOps.exif_transpose(raw_logo).convert("RGBA")
+                contained = ImageOps.contain(
+                    logo,
+                    (max(1, logo_rect.width - 2 * pad_l), max(1, logo_rect.height - 2 * pad_l)),
+                    Image.Resampling.LANCZOS,
+                )
+                ox = logo_rect.x1 + (logo_rect.width - contained.width) // 2
+                oy = logo_rect.y1 + (logo_rect.height - contained.height) // 2
+                canvas.paste(contained, (ox, oy), contained)
+        elif brand.shop_name:
+            # Styled text mark when shop has not uploaded a logo
+            mark_w = max(logo_rect.width, int(round(canvas_w * 0.44)))
+            mark_rect = Rect(logo_rect.x1, logo_rect.y1, min(int(round(canvas_w * 0.56)), logo_rect.x1 + mark_w), logo_rect.y2)
+            mark_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            m_draw = ImageDraw.Draw(mark_layer)
+            bar_w = max(6, canvas_w // 180)
+            m_draw.rounded_rectangle(
+                [(mark_rect.x1, mark_rect.y1 + 8), (mark_rect.x1 + bar_w, mark_rect.y2 - 8)],
+                radius=bar_w // 2,
+                fill=(*hex_to_rgb(palette["secondary"]), 255),
             )
-            pill = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-            ImageDraw.Draw(pill).rounded_rectangle(
-                [(logo_rect.x1, logo_rect.y1), (logo_rect.x2, logo_rect.y2)],
-                radius=pill_r,
-                fill=(255, 255, 255, 235),
+            mark_fit = fit_text_in_box(
+                m_draw,
+                brand.shop_name.upper(),
+                "en",
+                brand.font_choice,
+                "medium",
+                canvas_w,
+                max(40, mark_rect.width - bar_w - 18),
+                max(20, mark_rect.height - 12),
+                is_display=True,
             )
-            canvas.alpha_composite(pill)
-        pad_l = max(8, min(logo_rect.width, logo_rect.height) // 10)
-        with Image.open(io.BytesIO(logo_bytes)) as raw_logo:
-            logo = ImageOps.exif_transpose(raw_logo).convert("RGBA")
-            contained = ImageOps.contain(
-                logo,
-                (max(1, logo_rect.width - 2 * pad_l), max(1, logo_rect.height - 2 * pad_l)),
-                Image.Resampling.LANCZOS,
-            )
-            ox = logo_rect.x1 + (logo_rect.width - contained.width) // 2
-            oy = logo_rect.y1 + (logo_rect.height - contained.height) // 2
-            canvas.paste(contained, (ox, oy), contained)
+            m_bg = _sample_region_rgb(canvas, mark_rect)
+            m_fg, _, _ = ensure_wcag_aa(palette["on_primary"], m_bg, palette, large_text=False)
+            my = mark_rect.y1 + max(4, (mark_rect.height - mark_fit.text_height) // 2)
+            for mline in mark_fit.lines[:1]:
+                m_draw.text(
+                    (mark_rect.x1 + bar_w + 14, my),
+                    mline,
+                    font=mark_fit.font,
+                    fill=(*hex_to_rgb(m_fg), 255),
+                )
+            canvas.alpha_composite(mark_layer)
 
     # Downsample 2x -> 1x with LANCZOS for crisp edges
     final_rgb = canvas.convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)

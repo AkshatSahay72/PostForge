@@ -355,3 +355,35 @@ def draw_text_line_with_effects(
             stroke_fill=(*stroke_rgb, 235) if stroke_width > 0 else None,
         )
         cursor_x += word_w + (space_w if idx < len(words) - 1 else 0)
+
+
+def draw_phone_icon(
+    layer: Image.Image,
+    top_left: tuple[int, int],
+    size: int,
+    color_hex: str,
+) -> None:
+    """Draw a crisp vector phone handset icon matching assets/icons/phone.svg."""
+    x0, y0 = top_left
+    s = max(12, size)
+    r, g, b = hex_to_rgb(color_hex)
+    d = ImageDraw.Draw(layer)
+    # Circular accent badge + white/contrast handset silhouette
+    d.ellipse([(x0, y0), (x0 + s, y0 + s)], fill=(r, g, b, 255))
+    # Inner handset curve
+    pad = max(3, int(round(s * 0.24)))
+    ix1, iy1, ix2, iy2 = x0 + pad, y0 + pad, x0 + s - pad, y0 + s - pad
+    # Contrast color inside circle
+    ir, ig, ib = (15, 23, 42) if (r * 0.299 + g * 0.587 + b * 0.114) > 150 else (255, 255, 255)
+    pts = [
+        (ix1, iy1 + (iy2 - iy1) // 5),
+        (ix1 + (ix2 - ix1) // 3, iy1),
+        (ix1 + (ix2 - ix1) // 2, iy1 + (iy2 - iy1) // 3),
+        (ix1 + (ix2 - ix1) // 3, iy1 + (iy2 - iy1) // 2),
+        (ix1 + (ix2 - ix1) // 2, iy2 - (iy2 - iy1) // 3),
+        (ix2 - (ix2 - ix1) // 3, iy2 - (iy2 - iy1) // 2),
+        (ix2, iy2 - (iy2 - iy1) // 3),
+        (ix2 - (ix2 - ix1) // 5, iy2),
+        (ix1, iy1 + (iy2 - iy1) // 2),
+    ]
+    d.polygon(pts, fill=(ir, ig, ib, 255))
