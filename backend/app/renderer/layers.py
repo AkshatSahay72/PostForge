@@ -381,10 +381,14 @@ def render_layered(
             )
         )
 
-    # Layer 4: Decorative Shapes (diagonal accent band + subtle top/footer bands)
+    # Layer 4: Decorative Shapes (diagonal accent band in reserved 0.56..0.595 gap + footer strip)
     deco_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    band_rect: Rect | None = None
     if template.slug in ("new_stock", "new_stock_v1"):
-        draw_diagonal_accent_band(deco_layer, palette["secondary"], y_ratio=0.60, thickness_ratio=0.022, opacity=210)
+        bx1, by1, bx2, by2 = draw_diagonal_accent_band(
+            deco_layer, palette["secondary"], y_ratio=0.568, thickness_ratio=0.016, skew_ratio=0.006, opacity=215
+        )
+        band_rect = Rect(bx1, by1, bx2, by2)
     if "footer" in template.zones:
         fz = template.zones["footer"]
         f_rect = zone_to_rect(fz.x, fz.y, fz.width, fz.height, canvas_w, canvas_h, enforce_safe_margin=False)
@@ -409,6 +413,7 @@ def render_layered(
     pad_x = max(16, int(round(0.015 * canvas_w)))
     pad_y = max(8, int(round(0.008 * canvas_h)))
     headline_px_used: int | None = None
+    headline_bottom_y: int | None = None
     highlight_word = getattr(config, "highlight_word", None)
 
     for item in slot_items:
@@ -437,6 +442,14 @@ def render_layered(
         zone, rect, chosen_size, col_warnings = _pick_non_colliding_zone_and_size(
             item, base_zone, template, occupied_rects, focus_rect, canvas_w, canvas_h
         )
+        # Flexible vertical spacing: position subtext cleanly below headline's actual bottom + 3% gap
+        if zone.name == "subtext" and headline_bottom_y is not None and "footer" in template.zones:
+            fz = template.zones["footer"]
+            footer_top = int(round(fz.y * canvas_h))
+            gap_px = int(round(0.03 * canvas_h))
+            new_y1 = max(rect.y1, headline_bottom_y + gap_px)
+            if new_y1 + int(round(0.04 * canvas_h)) <= footer_top - gap_px:
+                rect = Rect(rect.x1, new_y1, rect.x2, footer_top - gap_px)
         warnings.extend(col_warnings)
 
         # Draw decorative badge / ribbon / starburst shape in Layer 5
@@ -493,6 +506,12 @@ def render_layered(
         # Enforce headline >= 2.5x subline size hierarchy
         if zone.name in ("headline", "headline_top"):
             headline_px_used = fitted.font_size
+            if zone.valign == "top":
+                headline_bottom_y = rect.y1 + pad_y + fitted.text_height
+            elif zone.valign == "bottom":
+                headline_bottom_y = rect.y2 - pad_y
+            else:
+                headline_bottom_y = rect.y1 + max(pad_y, (rect.height - fitted.text_height) // 2) + fitted.text_height
         elif zone.name in ("subtext", "subtext_top") and headline_px_used is not None:
             max_sub_px = max(24, int(headline_px_used / 2.5))
             if fitted.font_size > max_sub_px:

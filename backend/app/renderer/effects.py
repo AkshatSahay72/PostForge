@@ -167,16 +167,17 @@ def draw_diagonal_accent_band(
     layer: Image.Image,
     band_hex: str,
     *,
-    y_ratio: float = 0.58,
-    thickness_ratio: float = 0.045,
-    opacity: int = 210,
-) -> None:
-    """Draw a crisp diagonal accent stripe across the canvas."""
+    y_ratio: float = 0.568,
+    thickness_ratio: float = 0.018,
+    skew_ratio: float = 0.008,
+    opacity: int = 215,
+) -> tuple[int, int, int, int]:
+    """Draw a sleek diagonal accent stripe strictly inside its reserved band; returns its bounding box."""
     w, h = layer.size
     r, g, b = hex_to_rgb(band_hex)
     y0 = int(round(h * y_ratio))
-    thick = max(8, int(round(h * thickness_ratio)))
-    skew = int(round(h * 0.08))
+    thick = max(6, int(round(h * thickness_ratio)))
+    skew = int(round(h * skew_ratio))
     pts = [
         (0, y0 + skew),
         (w, y0 - skew),
@@ -184,6 +185,7 @@ def draw_diagonal_accent_band(
         (0, y0 + skew + thick),
     ]
     ImageDraw.Draw(layer).polygon(pts, fill=(r, g, b, opacity))
+    return (0, y0 - skew, w, y0 + skew + thick)
 
 
 def draw_ribbon(
