@@ -666,86 +666,125 @@ def render_layered(
             canvas.alpha_composite(shape_layer)
 
         if zone.name == "footer" and not config.texts:
-            # Structured 2-line footer: [Phone SVG icon] + large phone + shop name, address on line 2
+            # Structured flexible footer: Line 1 = phone + icon, Line 2 = address (no duplicate shop name if in top bar)
+            from app.renderer.layout import load_font
+
+            def _ellipsis(d_obj: ImageDraw.ImageDraw, txt: str, fnt, max_width: int) -> str:
+                if not txt:
+                    return txt
+                bb = d_obj.textbbox((0, 0), txt, font=fnt)
+                if (bb[2] - bb[0]) <= max_width:
+                    return txt
+                trimmed = txt.rstrip()
+                while len(trimmed) > 3:
+                    trimmed = trimmed[:-1].rstrip()
+                    cand = trimmed + "..."
+                    cb = d_obj.textbbox((0, 0), cand, font=fnt)
+                    if (cb[2] - cb[0]) <= max_width:
+                        return cand
+                return trimmed
+
             f_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             f_draw = ImageDraw.Draw(f_layer)
             f_bg = _sample_region_rgb(canvas, rect)
             f_fg, _, _ = ensure_wcag_aa(palette["on_primary"], f_bg, palette, large_text=False)
-            min_phone_px = int(round(canvas_w * (34.0 / 1080.0)))
+
+            shop_shown_in_topbar = ("logo" in template.zones) and (logo_bytes is None) and bool((brand.shop_name or "").strip())
             phone_str = (brand.phone or "").strip()
-            line1_text = f"{phone_str}  •  {brand.shop_name}" if phone_str else brand.shop_name
+            addr_str = (brand.address or "").strip()
+
+            line1_text = phone_str if phone_str else ("" if shop_shown_in_topbar else (brand.shop_name or "").strip())
+            if shop_shown_in_topbar:
+                line2_text = addr_str
+            else:
+                parts2 = [p for p in ((brand.shop_name or "").strip() if phone_str else "", addr_str) if p]
+                line2_text = "  •  ".join(parts2)
+
+            if not line1_text and line2_text:
+                line1_text, line2_text = line2_text, ""
+
+            min_phone_px = int(round(canvas_w * (34.0 / 1080.0)))
+            safe_side = int(round(0.055 * canvas_w))
+            max_line1_w = max(80, rect.width - 2 * safe_side - (min_phone_px + 18 if phone_str else 0))
+            max_line2_w = max(80, rect.width - 2 * safe_side)
+
             line1_fit = fit_text_in_box(
                 f_draw,
-                line1_text,
+                line1_text or " ",
                 item.language,
                 brand.font_choice,
                 "medium",
                 canvas_w,
-                max(60, rect.width - 2 * pad_x - min_phone_px - 24),
-                max(24, int(rect.height * 0.56)),
+                max_line1_w,
+                max(24, int(rect.height * (0.48 if line2_text else 0.65))),
                 is_display=True,
             )
-            if line1_fit.font_size < min_phone_px and len(line1_fit.lines) == 1:
-                from app.renderer.layout import load_font
-
+            if phone_str and line1_fit.font_size < min_phone_px:
                 test_font = load_font(item.language, brand.font_choice, min_phone_px, is_display=True)
                 tb = f_draw.textbbox((0, 0), line1_text, font=test_font)
-                if (tb[2] - tb[0]) <= rect.width - 2 * pad_x - min_phone_px - 24:
+                if (tb[2] - tb[0]) <= max_line1_w:
                     line1_fit.font = test_font
                     line1_fit.font_size = min_phone_px
-                    line1_fit.line_height = int(round(min_phone_px * 1.2))
-                    line1_fit.text_width = int(tb[2] - tb[0])
-                    line1_fit.text_height = int(tb[3] - tb[1])
 
-            l1_str = line1_fit.lines[0] if line1_fit.lines else line1_text
+            l1_str = _ellipsis(f_draw, line1_fit.lines[0] if line1_fit.lines else line1_text, line1_fit.font, max_line1_w)
             tb1 = f_draw.textbbox((0, 0), l1_str, font=line1_fit.font)
             l1_w = int(tb1[2] - tb1[0])
-            icon_sz = max(24, int(round(line1_fit.font_size * 0.95))) if phone_str else 0
+            l1_h = max(line1_fit.font_size, int(tb1[3] - tb1[1]))
+            icon_sz = max(24, int(round(line1_fit.font_size * 0.92))) if phone_str else 0
             icon_gap = 14 if phone_str else 0
             total_l1_w = icon_sz + icon_gap + l1_w
 
-            addr_str = (brand.address or "").strip()
-            has_addr = bool(addr_str)
-            l1_y = rect.y1 + (int(rect.height * 0.16) if has_addr else max(8, (rect.height - line1_fit.font_size) // 2))
-
-            if zone.align == "left":
-                start_x = rect.x1 + int(round(0.055 * canvas_w))
-            elif zone.align == "right":
-                start_x = rect.x2 - int(round(0.055 * canvas_w)) - total_l1_w
-            else:
-                start_x = rect.x1 + max(pad_x, (rect.width - total_l1_w) // 2)
-
-            if phone_str:
-                draw_phone_icon(f_layer, (start_x, l1_y + 2), icon_sz, palette["secondary"])
-            f_draw.text(
-                (start_x + icon_sz + icon_gap, l1_y),
-                l1_str,
-                font=line1_fit.font,
-                fill=(*hex_to_rgb(f_fg), 255),
-            )
-
-            if has_addr:
+            addr_fit = None
+            a_str = ""
+            l2_h = 0
+            aw = 0
+            line_gap = max(6, rect.height // 18)
+            if line2_text:
+                avail_l2_h = max(20, rect.height - l1_h - line_gap - max(18, rect.height // 6))
                 addr_fit = fit_text_in_box(
                     f_draw,
-                    addr_str,
+                    line2_text,
                     item.language,
                     brand.font_choice,
                     "small",
                     canvas_w,
-                    max(60, rect.width - 2 * int(round(0.055 * canvas_w))),
-                    max(20, int(rect.height * 0.36)),
+                    max_line2_w,
+                    avail_l2_h,
                     is_display=False,
                 )
-                a_str = addr_fit.lines[0] if addr_fit.lines else addr_str
+                a_str = _ellipsis(f_draw, addr_fit.lines[0] if addr_fit.lines else line2_text, addr_fit.font, max_line2_w)
                 ab = f_draw.textbbox((0, 0), a_str, font=addr_fit.font)
                 aw = int(ab[2] - ab[0])
+                l2_h = max(addr_fit.font_size, int(ab[3] - ab[1]))
+
+            total_block_h = l1_h + (line_gap + l2_h if line2_text else 0)
+            l1_y = rect.y1 + max(8, (rect.height - total_block_h) // 2)
+
+            if zone.align == "left":
+                start_x = rect.x1 + safe_side
+            elif zone.align == "right":
+                start_x = rect.x2 - safe_side - total_l1_w
+            else:
+                start_x = rect.x1 + max(pad_x, (rect.width - total_l1_w) // 2)
+
+            if phone_str:
+                draw_phone_icon(f_layer, (start_x, l1_y + max(0, (l1_h - icon_sz) // 2)), icon_sz, palette["secondary"])
+            if l1_str:
+                f_draw.text(
+                    (start_x + icon_sz + icon_gap, l1_y),
+                    l1_str,
+                    font=line1_fit.font,
+                    fill=(*hex_to_rgb(f_fg), 255),
+                )
+
+            if line2_text and addr_fit is not None and a_str:
                 ax = (
-                    rect.x1 + int(round(0.055 * canvas_w))
+                    rect.x1 + safe_side
                     if zone.align == "left"
                     else rect.x1 + max(pad_x, (rect.width - aw) // 2)
                 )
-                ay = l1_y + line1_fit.font_size + max(6, rect.height // 16)
-                f_draw.text((ax, ay), a_str, font=addr_fit.font, fill=(*hex_to_rgb(f_fg), 225))
+                ay = min(rect.y2 - l2_h - 8, l1_y + l1_h + line_gap)
+                f_draw.text((ax, ay), a_str, font=addr_fit.font, fill=(*hex_to_rgb(f_fg), 230))
 
             canvas.alpha_composite(f_layer)
             occupied_rects.append((zone.name, rect))
