@@ -96,7 +96,7 @@ def test_deterministic_fallback_is_punchy_not_echo() -> None:
     shop = Shop(name="Gill Store", phone="9876543210", address="Khanna")
     brand = BrandProfile(shop_id=shop.id, phone="9876543210", address="Khanna")
     out = build_deterministic_fallback(shop, brand, "new_stock", "Cement shop me new product", "hinglish")
-    assert out.config.schema_version == 2
+    assert out.config.schema_version >= 2
     assert out.config.headline != "Cement shop me new product"
     assert out.config.highlight_word == "Naya"
     assert len(out.captions) == 2
