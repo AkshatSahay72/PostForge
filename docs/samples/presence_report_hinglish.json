@@ -1,0 +1,109 @@
+{
+  "shop_name": "Gill Cement & Steel Store",
+  "language": "hinglish",
+  "score": 70,
+  "subscores": {
+    "profile": 60,
+    "frequency": 60,
+    "consistency": 76,
+    "content_mix": 76,
+    "engagement": 100,
+    "captions": 60
+  },
+  "metrics": {
+    "followers_count": 420,
+    "media_analyzed": 10,
+    "posts_per_week": 1.79,
+    "avg_gap_days": 4.3,
+    "max_gap_days": 7.0,
+    "engagement_rate_pct": 5.21,
+    "reach_28d": 1850,
+    "best_days": [
+      "Wed",
+      "Thu"
+    ],
+    "best_hours_local": [
+      18
+    ],
+    "cta_pct": 50,
+    "hashtag_pct": 50,
+    "avg_caption_chars": 46.5,
+    "content_mix": {
+      "CAROUSEL_ALBUM": 3,
+      "IMAGE": 7
+    }
+  },
+  "top_actions": [
+    {
+      "issue_code": "MISSING_CONTACT_IN_BIO",
+      "title": "Bio me phone number daalein",
+      "how_to": "Apna WhatsApp/call number profile me daalein taaki customer turant call karein."
+    },
+    {
+      "issue_code": "LOW_POST_FREQUENCY",
+      "title": "Is hafte 3 post daalein",
+      "how_to": "Mangal, Guruvar aur Shanivar ko PostForge se 3 real photo post karein."
+    },
+    {
+      "issue_code": "MISSING_LINK",
+      "title": "WhatsApp link lagayein",
+      "how_to": "Profile me wa.me/91<number> ya Google Maps link add karein."
+    }
+  ],
+  "summary": "Badhiya shuruat! Aapka score 70/100 hai. Is hafte bas yeh 3 aasan kaam karein.",
+  "suggested_bio": "Gill Cement & Steel Store | cement_steel | GT Road, Khanna, Punjab | Call: 9876543210",
+  "caption_ideas": [
+    "Naya stock aa gaya hai! Aaj hi Gill Cement & Steel Store par aayein.",
+    "Best quality aur sahi rate — call karein 9876543210.",
+    "Customer ki pasand: hamara sabse zyada bikne wala item!",
+    "Weekend special offer — sirf is hafte ke liye!",
+    "Home delivery available! WhatsApp karein 9876543210."
+  ],
+  "weekly_plan": [
+    {
+      "day": "Tuesday",
+      "title": "Naya Stock Dikhaayein",
+      "template_id": "new_stock",
+      "language": "hinglish",
+      "prefill": {
+        "description": "Hamari cement_steel dukaan me naya stock aa gaya hai, best rate aur quality"
+      }
+    },
+    {
+      "day": "Thursday",
+      "title": "Winter / Year-End Offer Post",
+      "template_id": "offer",
+      "language": "hinglish",
+      "prefill": {
+        "description": "Winter / Year-End special discount hamari cement_steel items par — limited time"
+      }
+    },
+    {
+      "day": "Saturday",
+      "title": "Dukaan Timings & Delivery Update",
+      "template_id": "announcement",
+      "language": "hinglish",
+      "prefill": {
+        "description": "Gill Cement & Steel Store par fast local delivery aur bulk order available hai"
+      }
+    }
+  ],
+  "whatsapp_tips": [
+    {
+      "title": "WhatsApp Business Catalog Banayein",
+      "tip": "Apne 8-10 best products photo aur rate ke saath Catalog me daalein taaki customer turant dekh sakein."
+    },
+    {
+      "title": "Broadcast List Use Karein (Group Nahi)",
+      "tip": "Naye stock ki photo Broadcast se bhejein — har customer ko personal message jaisa lagega."
+    },
+    {
+      "title": "Chats Par Labels Lagayein",
+      "tip": "'New Inquiry', 'Order Done' aur 'Regular Customer' labels se follow-up aasan hota hai."
+    },
+    {
+      "title": "Status Dalne Ka Best Time",
+      "tip": "Subah 9-11 baje aur shaam 6-8 baje WhatsApp Status lagayein, tab sabse zyada log dekhte hain."
+    }
+  ]
+}

@@ -90,3 +90,16 @@ curl -X POST http://localhost:8000/api/v1/admin/shops \
   -d '{"name":"Gill Cement & Steel","phone":"9876543210","languages":["en","pa"]}'
 ```
 Share the returned `invite_code` with the shop owner so they can activate their account at `/login`.
+
+
+---
+
+## Presence Coach & Official Instagram API
+PostForge uses **no scraping** and **no unofficial private APIs**. All Instagram access goes through `InstagramProvider`:
+- Local dev / tests default to `MockInstagramProvider` (`USE_MOCK_INSTAGRAM=true`).
+- Production uses `OfficialInstagramProvider` (Instagram API with Instagram Login for Business/Creator accounts).
+- **Meta App Review Permissions Required**:
+  - `instagram_business_basic` (profile & media list)
+  - `instagram_business_manage_insights` (reach & online-time insights)
+  - Optional `ENABLE_LOCAL_BENCHMARKING=true` uses official Business Discovery (requires Instagram Graph API Business Discovery approval).
+- OAuth tokens are encrypted at rest with Fernet (`TOKEN_ENCRYPTION_KEY`) and deleted on Disconnect.

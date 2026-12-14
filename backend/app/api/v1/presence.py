@@ -15,9 +15,10 @@ from app.core.database import get_db
 from app.llm.base import LLMProvider, LLMRateLimitError
 from app.models import Shop
 from app.models.presence import IGConnection, IGSnapshot, PlanTask, PresenceReport, WeeklyPlan
+from app.core.security import decrypt_token
 from app.presence.analysis import AnalysisResult, QuestionnaireAnswers, analyze_questionnaire
 from app.presence.coach import generate_presence_report
-from app.presence.provider import InstagramAuthError, InstagramProvider, InstagramRateLimitError
+from app.presence.provider import CompetitorPublicMetrics, InstagramAuthError, InstagramProvider, InstagramRateLimitError
 from app.presence.sync import connect_instagram, disconnect_instagram, sync_instagram_snapshot
 from app.presence.whatsapp_tips import get_whatsapp_tips
 from app.renderer.schemas import LanguageCode
@@ -311,3 +312,33 @@ def update_task_status(
         linked_template_id=task.linked_template_id,
         prefill=task.prefill,
     )
+
+
+@router.get("/benchmark", response_model=CompetitorPublicMetrics)
+def benchmark_competitor(
+    competitor_username: str = Query(min_length=1, max_length=80),
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    ig: InstagramProvider = Depends(get_instagram_provider),
+) -> CompetitorPublicMetrics:
+    """Optional local benchmarking via official Business Discovery (public data only)."""
+    settings = get_settings()
+    if not settings.enable_local_benchmarking:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Local benchmarking is disabled (ENABLE_LOCAL_BENCHMARKING=false).",
+        )
+
+    conn = db.execute(
+        select(IGConnection).where(IGConnection.shop_id == shop_id)
+    ).scalar_one_or_none()
+    if conn is None or conn.status != "connected":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connect Instagram first.")
+
+    try:
+        token = decrypt_token(conn.encrypted_access_token)
+        return ig.fetch_business_discovery(token, conn.ig_user_id, competitor_username)
+    except InstagramRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except InstagramAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
