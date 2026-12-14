@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     groq_max_tokens: int = 600
-    default_daily_llm_quota: int = 20
+    default_daily_llm_quota: int = 10
 
     # Uploads & Photo Pipeline
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB

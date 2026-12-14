@@ -19,5 +19,5 @@ class Shop(Base, TimestampMixin):
     tagline: Mapped[str] = mapped_column(String(250), default="", nullable=False)
     tone: Mapped[str] = mapped_column(String(80), default="trustworthy", nullable=False)
     languages: Mapped[list[str]] = mapped_column(JSONType, default=lambda: ["en"], nullable=False)
-    daily_llm_quota: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    daily_llm_quota: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

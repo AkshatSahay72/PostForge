@@ -11,6 +11,7 @@ from app.api.v1.schemas import (
     AdminCreateShopResponse,
     ShopUsageSummary,
 )
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import hash_password
 from app.models import BrandProfile, InviteCode, LLMUsageLog, Shop, User
@@ -23,6 +24,7 @@ def create_shop_and_invite(
     payload: AdminCreateShopRequest,
     db: Session = Depends(get_db),
 ) -> AdminCreateShopResponse:
+    quota = payload.daily_llm_quota if payload.daily_llm_quota is not None else get_settings().default_daily_llm_quota
     shop = Shop(
         name=payload.name,
         business_type=payload.business_type,
@@ -31,7 +33,7 @@ def create_shop_and_invite(
         tagline=payload.tagline,
         tone=payload.tone,
         languages=list(payload.languages),
-        daily_llm_quota=payload.daily_llm_quota,
+        daily_llm_quota=quota,
     )
     db.add(shop)
     db.flush()

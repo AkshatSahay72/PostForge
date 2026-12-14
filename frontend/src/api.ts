@@ -162,6 +162,68 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export type WakeListener = (waking: boolean) => void;
+const wakeListeners = new Set<WakeListener>();
+
+export function subscribeWakeStatus(listener: WakeListener): () => void {
+  wakeListeners.add(listener);
+  return () => wakeListeners.delete(listener);
+}
+
+function notifyWake(waking: boolean): void {
+  wakeListeners.forEach((fn) => fn(waking));
+}
+
+async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Response> {
+  const backoffs = [2000, 4000, 6000];
+  let slowTimer: number | undefined;
+  let showedWake = false;
+
+  const startSlowTimer = () => {
+    slowTimer = window.setTimeout(() => {
+      showedWake = true;
+      notifyWake(true);
+    }, 2500);
+  };
+
+  const clearSlowTimer = () => {
+    if (slowTimer !== undefined) {
+      window.clearTimeout(slowTimer);
+      slowTimer = undefined;
+    }
+  };
+
+  try {
+    startSlowTimer();
+    for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+      try {
+        const resp = await fetch(url, init);
+        if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < backoffs.length) {
+          showedWake = true;
+          notifyWake(true);
+          await new Promise((r) => setTimeout(r, backoffs[attempt]));
+          continue;
+        }
+        return resp;
+      } catch (err) {
+        if (attempt < backoffs.length) {
+          showedWake = true;
+          notifyWake(true);
+          await new Promise((r) => setTimeout(r, backoffs[attempt]));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error("Server unreachable");
+  } finally {
+    clearSlowTimer();
+    if (showedWake) {
+      notifyWake(false);
+    }
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -172,7 +234,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const resp = await fetchWithWakeRetry(`${API_BASE}${path}`, { ...init, headers });
   if (!resp.ok) {
     let detail = `Request failed (${resp.status})`;
     try {

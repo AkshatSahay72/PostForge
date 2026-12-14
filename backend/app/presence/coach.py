@@ -339,9 +339,7 @@ def generate_presence_report(
             )
         )
         coach_out = CoachOutput.model_validate_json(llm_res.content)
-    except LLMRateLimitError:
-        raise
-    except (ValidationError, json.JSONDecodeError, LLMProviderError, ValueError):
+    except (LLMRateLimitError, ValidationError, json.JSONDecodeError, LLMProviderError, ValueError):
         coach_out = _fallback_coach_output(shop, brand, analysis, language)
 
     report = PresenceReport(

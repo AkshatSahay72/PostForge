@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import { BrandPage } from "./pages/BrandPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -10,6 +11,27 @@ import { OnboardingPage } from "./pages/OnboardingPage";
 import { PhotosPage } from "./pages/PhotosPage";
 import { PostEditorPage } from "./pages/PostEditorPage";
 import { TemplatesPage } from "./pages/TemplatesPage";
+
+function WakeBanner() {
+  const [waking, setWaking] = useState(false);
+  useEffect(() => subscribeWakeStatus(setWaking), []);
+  if (!waking) return null;
+  return (
+    <div
+      style={{
+        background: "#fef3c7",
+        color: "#92400e",
+        borderBottom: "1px solid #f59e0b",
+        padding: "0.55rem 1rem",
+        fontSize: "0.88rem",
+        fontWeight: 600,
+        textAlign: "center",
+      }}
+    >
+      Server is waking up (free tier cold start)... retrying automatically.
+    </div>
+  );
+}
 
 function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
@@ -56,6 +78,7 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <WakeBanner />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route

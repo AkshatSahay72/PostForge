@@ -39,7 +39,7 @@ class AdminCreateShopRequest(BaseModel):
     tagline: str = ""
     tone: str = "trustworthy"
     languages: list[Literal["en", "hi", "pa"]] = Field(default_factory=lambda: ["en"])
-    daily_llm_quota: int = Field(default=20, ge=1, le=500)
+    daily_llm_quota: int | None = Field(default=None, ge=1, le=500)
     owner_email: str | None = None
     owner_password: str | None = Field(default=None, min_length=8)
     invite_expires_hours: int = Field(default=168, ge=1, le=720)

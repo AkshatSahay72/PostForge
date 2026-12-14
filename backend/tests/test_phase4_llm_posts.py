@@ -214,4 +214,5 @@ def test_generate_rate_limit_429_from_provider(phase4_env) -> None:
             headers=headers,
             json={"photo_id": photo_id, "description": "New cement", "language": "en"},
         )
-        assert resp.status_code == 429
+        assert resp.status_code == 201
+        assert resp.json()["used_fallback"] is True

@@ -325,8 +325,9 @@ def generate_layout_and_captions(
                 _GENERATE_CACHE.pop(next(iter(_GENERATE_CACHE)))
             _GENERATE_CACHE[ck] = parsed.model_dump()
             return parsed, False, None
-        except LLMRateLimitError:
-            raise
+        except LLMRateLimitError as exc:
+            last_error = str(exc)
+            break
         except (ValidationError, json.JSONDecodeError, ValueError) as exc:
             last_error = str(exc)
             if attempt == 0:
