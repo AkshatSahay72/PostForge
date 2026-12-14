@@ -10,7 +10,7 @@ from app.models import LLMUsageLog, Shop, Template
 from app.renderer.layout import SIZE_ORDER
 from app.renderer.schemas import LanguageCode, RenderConfig
 from app.renderer.templates import TEMPLATE_ALIASES
-from app.services.post_generation import check_daily_quota
+from app.services.post_generation import check_daily_quota, validate_copy_fields
 
 REVISE_SYSTEM_PROMPT = """Return ONLY a JSON patch of CHANGED fields (never return unchanged fields):
 {
@@ -89,6 +89,21 @@ def revise_config_with_llm(
         ensure_ascii=False,
     )
 
+    allowed_source = " ".join(
+        p
+        for p in (
+            instruction,
+            current_config.headline or "",
+            current_config.subline or "",
+            current_config.badge_text or "",
+            current_config.price or "",
+            current_config.cta or "",
+            " ".join(t.text for t in current_config.texts),
+            shop.phone or "",
+            shop.address or "",
+        )
+        if p
+    )
     last_err: Exception | None = None
     prompt_to_send = user_prompt
     for attempt in range(2):
@@ -111,6 +126,7 @@ def revise_config_with_llm(
             )
             patch = RenderPatch.model_validate_json(res.content)
             updated = apply_render_patch(current_config, patch, valid_slugs)
+            validate_copy_fields(updated, patch.captions, allowed_source)
             return updated, patch.captions
         except LLMRateLimitError:
             raise

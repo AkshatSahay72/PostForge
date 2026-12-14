@@ -173,7 +173,7 @@ def build_deterministic_fallback(
             f"Shop fresh stock at {shop.name}! {brand.address or shop.address} #Quality #BestValue",
         ]
 
-    return GenerateLLMOutput(
+    out = GenerateLLMOutput(
         config=RenderConfig(
             schema_version=2,
             template_id=resolved_tpl,
@@ -189,6 +189,11 @@ def build_deterministic_fallback(
         ),
         captions=captions,
     )
+    in_nums, in_syms = _extract_numeric_and_currency_tokens(description)
+    out.config.subline = _strip_unallowed_numbers(out.config.subline or "", in_nums, in_syms) or "Best quality in store"
+    shop_ctx = f"{description} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
+    validate_copy_fields(out.config, out.captions, shop_ctx)
+    return out
 
 
 _DIGIT_TRANSLATION = str.maketrans("०१२३४५६७८९੦੧੨੩੪੫੬੭੮੯", "01234567890123456789")
@@ -203,22 +208,55 @@ def _extract_numeric_and_currency_tokens(text: str) -> tuple[set[str], set[str]]
     return numbers, symbols
 
 
-def validate_generated_copy(output: GenerateLLMOutput, raw_description: str) -> None:
-    """Reject verbatim input echoes, invented numbers/discounts/prices, or invalid highlight_word."""
-    cfg = output.config
-    input_nums, input_syms = _extract_numeric_and_currency_tokens(raw_description)
+def _strip_unallowed_numbers(text: str, allowed_nums: set[str], allowed_syms: set[str]) -> str:
+    """Strip any digit sequence, %, or currency token not present in the allowed source text."""
+    if not text:
+        return text
+    out_words: list[str] = []
+    for tok in text.split():
+        nums, syms = _extract_numeric_and_currency_tokens(tok)
+        if (nums - allowed_nums) or (syms - allowed_syms):
+            continue
+        out_words.append(tok)
+    return " ".join(out_words).strip()
+
+
+def validate_copy_fields(
+    cfg: RenderConfig,
+    captions: list[str] | None,
+    allowed_source_text: str,
+) -> None:
+    """Ensure NO output text field or caption invents digits, %, prices, or currency symbols."""
+    input_nums, input_syms = _extract_numeric_and_currency_tokens(allowed_source_text)
 
     for field_name in ("headline", "subline", "badge_text", "price", "cta"):
         val = getattr(cfg, field_name, None)
         if not val:
             continue
         out_nums, out_syms = _extract_numeric_and_currency_tokens(val)
-        invented_nums = out_nums - input_nums
-        invented_syms = out_syms - input_syms
-        if invented_nums or invented_syms:
+        if (out_nums - input_nums) or (out_syms - input_syms):
             raise ValueError(
-                "Do not invent numbers, prices, or discounts that were not in the user's input."
+                f"Do not invent numbers, prices, or discounts in '{field_name}' that were not in the user's input."
             )
+
+    for item in cfg.texts:
+        if not item.text:
+            continue
+        out_nums, out_syms = _extract_numeric_and_currency_tokens(item.text)
+        if (out_nums - input_nums) or (out_syms - input_syms):
+            raise ValueError(
+                f"Do not invent numbers, prices, or discounts in '{item.zone}' that were not in the user's input."
+            )
+
+
+def validate_generated_copy(
+    output: GenerateLLMOutput,
+    raw_description: str,
+    allowed_source_text: str | None = None,
+) -> None:
+    """Reject verbatim input echoes, invented numbers/discounts/prices, or invalid highlight_word."""
+    cfg = output.config
+    validate_copy_fields(cfg, output.captions, allowed_source_text or raw_description)
 
     if cfg.headline:
         hl_norm = " ".join(cfg.headline.lower().split())
@@ -357,6 +395,7 @@ def generate_layout_and_captions(
     last_error: str | None = None
     prompt_to_send = user_prompt
 
+    allowed_source = f"{description} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
     for attempt in range(2):
         try:
             res = provider.complete_json(
@@ -376,7 +415,7 @@ def generate_layout_and_captions(
                 )
             )
             parsed = GenerateLLMOutput.model_validate_json(res.content)
-            validate_generated_copy(parsed, description)
+            validate_generated_copy(parsed, description, allowed_source_text=allowed_source)
             resolved_tpl = TEMPLATE_ALIASES.get(parsed.config.template_id, parsed.config.template_id)
             parsed.config.template_id = resolved_tpl if resolved_tpl in valid_slugs else default_slug
             if len(parsed.captions) < 2:
