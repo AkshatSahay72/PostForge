@@ -354,11 +354,13 @@ export const api = {
       template_id?: string;
       language?: LanguageCode;
       recipe?: Partial<RecipeConfig>;
-    }
+    },
+    signal?: AbortSignal
   ) =>
     request<PostItem>(`/posts/${id}/adjust`, {
       method: "POST",
       body: JSON.stringify(payload),
+      signal,
     }),
   listVersions: (id: string) => request<PostVersionItem[]>(`/posts/${id}/versions`),
   restoreVersion: (id: string, version: number) =>
