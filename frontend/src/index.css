@@ -25,6 +25,8 @@ body {
   background: var(--bg);
   color: var(--text);
   line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
 }
 
 a {
@@ -59,20 +61,31 @@ a {
 
 .nav-links {
   display: flex;
-  gap: 0.5rem;
-  overflow-x: auto;
-  padding: 0.5rem 1rem;
+  justify-content: space-around;
+  gap: 0.25rem;
+  padding: 0.45rem 0.4rem calc(0.45rem + env(safe-area-inset-bottom));
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
 }
 
 .nav-link {
-  padding: 0.4rem 0.75rem;
-  border-radius: 999px;
-  font-size: 0.875rem;
+  flex: 1;
+  text-align: center;
+  padding: 0.55rem 0.35rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
   color: var(--muted);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .nav-link.active {
@@ -84,8 +97,31 @@ a {
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding: 1rem;
+  padding: 0.85rem 0.85rem 5.5rem;
   flex: 1;
+}
+
+@media (min-width: 720px) {
+  .nav-links {
+    position: static;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-top: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .nav-link {
+    flex: initial;
+    padding: 0.4rem 0.85rem;
+    font-size: 0.875rem;
+    border-radius: 999px;
+    min-height: 36px;
+  }
+
+  .page-container {
+    padding: 1.25rem 1rem 2rem;
+  }
 }
 
 .card {
@@ -113,14 +149,16 @@ a {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
+  min-height: 44px;
   padding: 0.65rem 1rem;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .btn:disabled {
@@ -139,8 +177,9 @@ a {
 }
 
 .btn-sm {
-  padding: 0.45rem 0.7rem;
-  font-size: 0.82rem;
+  min-height: 40px;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.84rem;
 }
 
 .btn-danger {
@@ -163,10 +202,11 @@ a {
 .select,
 .textarea {
   width: 100%;
+  min-height: 44px;
   padding: 0.65rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 0.95rem;
+  border-radius: 10px;
+  font-size: 16px;
   background: #ffffff;
   color: var(--text);
 }
@@ -246,9 +286,50 @@ a {
 }
 
 .chip-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+}
+
+.upload-btn {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.75rem 1rem;
+  border: 2px dashed var(--primary);
+  border-radius: 10px;
+  background: #eff6ff;
+  color: var(--primary);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.upload-btn input {
+  display: none;
+}
+
+.action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+@media (min-width: 640px) {
+  .action-grid {
+    display: flex;
+    flex-wrap: wrap;
+  }
 }
 
 .color-swatch-row {

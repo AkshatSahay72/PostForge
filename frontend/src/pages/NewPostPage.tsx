@@ -76,13 +76,15 @@ export function NewPostPage() {
         <div className="card">
           <div className="field">
             <label>1. Upload or Pick a Real Product Photo</label>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={onUploadPhoto}
-              disabled={uploading}
-            />
-            {uploading && <p style={{ fontSize: "0.85rem" }}>Uploading & optimizing photo...</p>}
+            <label className="upload-btn">
+              {uploading ? "Uploading & optimizing photo..." : "+ Take or Choose Product Photo"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={onUploadPhoto}
+                disabled={uploading}
+              />
+            </label>
           </div>
 
           {photos.length > 0 && (

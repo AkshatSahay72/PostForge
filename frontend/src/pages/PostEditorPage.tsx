@@ -111,6 +111,31 @@ export function PostEditorPage() {
     }
   };
 
+  const onShare = async () => {
+    if (!post) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const blob = await api.downloadPostBlob(post.id, aspect, "png");
+      const file = new File([blob], `postforge_${post.id}.png`, { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: "PostForge Social Post",
+          text: post.captions[0] || post.description,
+        });
+      } else {
+        await onDownload("png");
+      }
+    } catch (e) {
+      if (e instanceof Error && e.name !== "AbortError") {
+        setError(e.message || "Share failed");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!post) {
     return (
       <div className="page-container">
@@ -146,10 +171,10 @@ export function PostEditorPage() {
         <div className="card">
           {post.preview_url && <img src={post.preview_url} alt="Post preview" className="preview-img" />}
 
-          <div style={{ marginTop: "0.85rem", display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+          <div className="action-grid">
             <select
               className="select"
-              style={{ width: "auto" }}
+              style={{ gridColumn: "1 / -1" }}
               value={aspect}
               onChange={(e) => setAspect(e.target.value as "1:1" | "4:5")}
             >
@@ -161,6 +186,9 @@ export function PostEditorPage() {
             </button>
             <button className="btn" disabled={busy} onClick={() => onDownload("jpg")}>
               Download JPG
+            </button>
+            <button className="btn" disabled={busy} onClick={onShare}>
+              Share
             </button>
             {post.status !== "approved" && (
               <button className="btn" disabled={busy} onClick={onApprove}>

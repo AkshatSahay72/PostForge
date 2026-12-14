@@ -48,10 +48,10 @@ export function PhotosPage() {
       <h2>Photo Library</h2>
       {error && <div className="error-box">{error}</div>}
       <div className="card">
-        <label style={{ fontWeight: 600, display: "block", marginBottom: "0.4rem" }}>
-          Upload Product Photo (max 10 MB, auto-resized)
+        <label className="upload-btn">
+          {busy ? "Uploading & optimizing..." : "+ Take or Upload Product Photo (max 10 MB)"}
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={onUpload} disabled={busy} />
         </label>
-        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={onUpload} disabled={busy} />
       </div>
 
       <div className="photo-grid">
