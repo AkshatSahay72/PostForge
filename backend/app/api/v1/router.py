@@ -3,7 +3,7 @@ import mimetypes
 from fastapi import APIRouter, HTTPException, Response
 
 from app.api.deps import get_r2_storage
-from app.api.v1 import admin, auth, brand, photos, posts, shop, templates
+from app.api.v1 import admin, auth, brand, photos, posts, presence, shop, templates
 from app.storage.r2 import LocalStorage
 
 api_router = APIRouter()
@@ -36,3 +36,4 @@ api_router.include_router(brand.router)
 api_router.include_router(templates.router)
 api_router.include_router(photos.router)
 api_router.include_router(posts.router)
+api_router.include_router(presence.router)

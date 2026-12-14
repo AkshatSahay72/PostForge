@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -5,6 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from cryptography.fernet import Fernet
 
 from app.core.config import get_settings
 
@@ -61,3 +63,23 @@ def decode_access_token(token: str) -> dict:
     """Decode and validate a JWT access token."""
     settings = get_settings()
     return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+
+
+def _get_fernet() -> Fernet:
+    settings = get_settings()
+    if settings.token_encryption_key:
+        key_bytes = settings.token_encryption_key.encode("utf-8")
+    else:
+        digest = hashlib.sha256(settings.jwt_secret_key.encode("utf-8")).digest()
+        key_bytes = base64.urlsafe_b64encode(digest)
+    return Fernet(key_bytes)
+
+
+def encrypt_token(plaintext: str) -> str:
+    """Encrypt an OAuth token at rest using Fernet symmetric encryption."""
+    return _get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_token(ciphertext: str) -> str:
+    """Decrypt a stored Fernet-encrypted OAuth token."""
+    return _get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")

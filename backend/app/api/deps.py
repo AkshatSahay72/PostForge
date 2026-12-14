@@ -12,6 +12,7 @@ from app.core.security import decode_access_token
 from app.llm.base import LLMProvider
 from app.llm.groq_provider import GroqLLMProvider
 from app.models import User
+from app.presence.provider import InstagramProvider, MockInstagramProvider, OfficialInstagramProvider
 from app.repositories.base import TenantRepository
 from app.storage.r2 import LocalStorage, R2Storage
 
@@ -94,6 +95,15 @@ def get_r2_storage() -> R2Storage | LocalStorage:
 
 def get_llm_provider() -> LLMProvider:
     return GroqLLMProvider(settings=get_settings())
+
+
+def get_instagram_provider() -> InstagramProvider:
+    settings = get_settings()
+    if settings.use_mock_instagram or not (
+        settings.instagram_app_id and settings.instagram_app_secret
+    ):
+        return MockInstagramProvider()
+    return OfficialInstagramProvider(settings=settings)
 
 
 def make_tenant_repo(db: Session, model: type, shop_id: uuid.UUID) -> TenantRepository:

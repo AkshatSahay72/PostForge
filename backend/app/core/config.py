@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     bg_removal_model: str = "u2netp"
     bg_removal_timeout_seconds: int = 15
 
+    # Presence Coach & Official Instagram API (no scraping)
+    token_encryption_key: str = ""
+    instagram_app_id: str = ""
+    instagram_app_secret: str = ""
+    instagram_redirect_uri: str = "http://localhost:5173/growth"
+    use_mock_instagram: bool = True
+    enable_insights_screenshot_ocr: bool = False
+    enable_local_benchmarking: bool = False
+
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
