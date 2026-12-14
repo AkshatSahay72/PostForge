@@ -1,6 +1,6 @@
 import io
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from app.renderer.colors import (
     RGB,
@@ -37,6 +37,46 @@ def _canvas_dimensions(quality: QualityMode, aspect: AspectRatio) -> tuple[int, 
     return (1080, 1080) if aspect == "1:1" else (1080, 1350)
 
 
+def _make_gradient_canvas(width: int, height: int, base_hex: str) -> Image.Image:
+    """Create a canvas with a subtle vertical tonal gradient for visual depth."""
+    r, g, b = hex_to_rgb(base_hex)
+    canvas = Image.new("RGB", (width, height), (r, g, b))
+    draw = ImageDraw.Draw(canvas)
+    for y in range(height):
+        # Subtle shift: +10 at top to -14 at bottom
+        t = y / max(1, height - 1)
+        delta = int(round(10 - 24 * t))
+        col = (
+            max(0, min(255, r + delta)),
+            max(0, min(255, g + delta)),
+            max(0, min(255, b + delta)),
+        )
+        draw.line([(0, y), (width, y)], fill=col)
+    return canvas
+
+
+def _draw_soft_shadow(
+    canvas: Image.Image,
+    rect: Rect,
+    radius: int,
+    *,
+    offset_y: int = 6,
+    blur_radius: int = 12,
+    opacity: int = 85,
+) -> None:
+    """Composite a soft drop shadow behind a rounded rectangle."""
+    shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    s_draw = ImageDraw.Draw(shadow_layer)
+    s_draw.rounded_rectangle(
+        [(rect.x1, rect.y1 + offset_y), (rect.x2, rect.y2 + offset_y)],
+        radius=radius,
+        fill=(10, 15, 28, opacity),
+    )
+    blurred = shadow_layer.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    composited = Image.alpha_composite(canvas.convert("RGBA"), blurred)
+    canvas.paste(composited.convert("RGB"))
+
+
 def _place_photo(
     canvas: Image.Image,
     photo_bytes: bytes,
@@ -44,6 +84,9 @@ def _place_photo(
     fit: str,
     focus: FocusPoint,
     bg_hex: str,
+    *,
+    rounded: bool = False,
+    border_hex: str | None = None,
 ) -> None:
     with Image.open(io.BytesIO(photo_bytes)) as raw_img:
         img = ImageOps.exif_transpose(raw_img).convert("RGB")
@@ -51,34 +94,58 @@ def _place_photo(
 
         if fit == "contain":
             contained = ImageOps.contain(img, (target_w, target_h), Image.Resampling.LANCZOS)
-            pad = Image.new("RGB", (target_w, target_h), hex_to_rgb(bg_hex))
+            prepared = Image.new("RGB", (target_w, target_h), hex_to_rgb(bg_hex))
             ox = (target_w - contained.width) // 2
             oy = (target_h - contained.height) // 2
-            pad.paste(contained, (ox, oy))
-            canvas.paste(pad, (rect.x1, rect.y1))
+            prepared.paste(contained, (ox, oy))
+        else:
+            # Cover fit anchored around focus (x, y)
+            src_w, src_h = img.size
+            target_ratio = target_w / target_h
+            src_ratio = src_w / src_h
+
+            if src_ratio > target_ratio:
+                crop_h = src_h
+                crop_w = max(1, int(round(src_h * target_ratio)))
+                max_x = src_w - crop_w
+                crop_x = int(round(focus.x * max_x))
+                crop_y = 0
+            else:
+                crop_w = src_w
+                crop_h = max(1, int(round(src_w / target_ratio)))
+                max_y = src_h - crop_h
+                crop_x = 0
+                crop_y = int(round(focus.y * max_y))
+
+            cropped = img.crop((crop_x, crop_y, crop_x + crop_w, crop_y + crop_h))
+            prepared = cropped.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+        if not rounded:
+            canvas.paste(prepared, (rect.x1, rect.y1))
             return
 
-        # Cover fit anchored around focus (x, y)
-        src_w, src_h = img.size
-        target_ratio = target_w / target_h
-        src_ratio = src_w / src_h
+        radius = max(12, int(round(min(target_w, target_h) * 0.035)))
+        _draw_soft_shadow(canvas, rect, radius, offset_y=8, blur_radius=14, opacity=95)
 
-        if src_ratio > target_ratio:
-            crop_h = src_h
-            crop_w = max(1, int(round(src_h * target_ratio)))
-            max_x = src_w - crop_w
-            crop_x = int(round(focus.x * max_x))
-            crop_y = 0
-        else:
-            crop_w = src_w
-            crop_h = max(1, int(round(src_w / target_ratio)))
-            max_y = src_h - crop_h
-            crop_x = 0
-            crop_y = int(round(focus.y * max_y))
-
-        cropped = img.crop((crop_x, crop_y, crop_x + crop_w, crop_y + crop_h))
-        resized = cropped.resize((target_w, target_h), Image.Resampling.LANCZOS)
-        canvas.paste(resized, (rect.x1, rect.y1))
+        mask = Image.new("L", (target_w, target_h), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [(0, 0), (target_w - 1, target_h - 1)],
+            radius=radius,
+            fill=255,
+        )
+        base_rgba = canvas.convert("RGBA")
+        prep_rgba = prepared.convert("RGBA")
+        base_rgba.paste(prep_rgba, (rect.x1, rect.y1), mask)
+        if border_hex:
+            b_draw = ImageDraw.Draw(base_rgba)
+            r, g, b = hex_to_rgb(border_hex)
+            b_draw.rounded_rectangle(
+                [(rect.x1, rect.y1), (rect.x2, rect.y2)],
+                radius=radius,
+                outline=(r, g, b, 190),
+                width=max(2, int(round(canvas.width * 0.003))),
+            )
+        canvas.paste(base_rgba.convert("RGB"))
 
 
 def _apply_overlay(
@@ -112,12 +179,25 @@ def _apply_overlay(
     canvas.paste(composited.convert("RGB"))
 
 
-def _place_logo(canvas: Image.Image, logo_bytes: bytes, rect: Rect) -> None:
+def _place_logo(canvas: Image.Image, logo_bytes: bytes, rect: Rect, *, with_pill: bool = False) -> None:
+    if with_pill:
+        radius = max(10, int(round(min(rect.width, rect.height) * 0.2)))
+        _draw_soft_shadow(canvas, rect, radius, offset_y=4, blur_radius=8, opacity=75)
+        _draw_filled_rect(canvas, rect, "#FFFFFF", alpha=230, radius=radius)
+        pad = max(4, int(round(min(rect.width, rect.height) * 0.1)))
+        inner_rect = Rect(rect.x1 + pad, rect.y1 + pad, rect.x2 - pad, rect.y2 - pad)
+    else:
+        inner_rect = rect
+
     with Image.open(io.BytesIO(logo_bytes)) as raw_logo:
         logo = ImageOps.exif_transpose(raw_logo).convert("RGBA")
-        contained = ImageOps.contain(logo, (rect.width, rect.height), Image.Resampling.LANCZOS)
+        contained = ImageOps.contain(
+            logo, (max(1, inner_rect.width), max(1, inner_rect.height)), Image.Resampling.LANCZOS
+        )
+        ox = inner_rect.x1 + max(0, (inner_rect.width - contained.width) // 2)
+        oy = inner_rect.y1 + max(0, (inner_rect.height - contained.height) // 2)
         base = canvas.convert("RGBA")
-        base.paste(contained, (rect.x1, rect.y1), contained)
+        base.paste(contained, (ox, oy), contained)
         canvas.paste(base.convert("RGB"))
 
 
@@ -199,14 +279,30 @@ def _pick_non_colliding_zone_and_size(
     return candidate_zone, rect, chosen_size, warnings
 
 
-def _draw_filled_rect(canvas: Image.Image, rect: Rect, hex_color: str, alpha: int = 255) -> None:
-    if alpha >= 255:
-        draw = ImageDraw.Draw(canvas)
-        draw.rectangle([(rect.x1, rect.y1), (rect.x2, rect.y2)], fill=hex_to_rgb(hex_color))
-        return
+def _draw_filled_rect(
+    canvas: Image.Image,
+    rect: Rect,
+    hex_color: str,
+    alpha: int = 255,
+    *,
+    radius: int = 0,
+    border_hex: str | None = None,
+) -> None:
     r, g, b = hex_to_rgb(hex_color)
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(layer).rectangle([(rect.x1, rect.y1), (rect.x2, rect.y2)], fill=(r, g, b, alpha))
+    d = ImageDraw.Draw(layer)
+    if radius > 0:
+        d.rounded_rectangle([(rect.x1, rect.y1), (rect.x2, rect.y2)], radius=radius, fill=(r, g, b, alpha))
+        if border_hex:
+            br, bg_c, bb = hex_to_rgb(border_hex)
+            d.rounded_rectangle(
+                [(rect.x1, rect.y1), (rect.x2, rect.y2)],
+                radius=radius,
+                outline=(br, bg_c, bb, 210),
+                width=max(2, int(round(canvas.width * 0.0025))),
+            )
+    else:
+        d.rectangle([(rect.x1, rect.y1), (rect.x2, rect.y2)], fill=(r, g, b, alpha))
     composited = Image.alpha_composite(canvas.convert("RGBA"), layer)
     canvas.paste(composited.convert("RGB"))
 
@@ -226,7 +322,7 @@ def render(
     palette = resolve_palette(brand, config.style.color_scheme)
     warnings: list[RenderWarning] = []
 
-    canvas = Image.new("RGB", (canvas_w, canvas_h), hex_to_rgb(palette[template.background_role]))
+    canvas = _make_gradient_canvas(canvas_w, canvas_h, palette[template.background_role])
 
     occupied_rects: list[tuple[str, Rect]] = []
     focus_rect: Rect | None = None
@@ -243,6 +339,7 @@ def render(
             canvas_h,
             enforce_safe_margin=False,
         )
+        is_inset_photo = photo_zone.width < 0.99 or photo_zone.height < 0.99
         _place_photo(
             canvas,
             photo_bytes,
@@ -250,6 +347,8 @@ def render(
             config.photo.fit,
             config.photo.focus,
             palette[template.background_role],
+            rounded=is_inset_photo,
+            border_hex=palette["secondary"] if is_inset_photo else None,
         )
         focus_rect = compute_focus_rect(photo_rect, config.photo.focus.x, config.photo.focus.y)
         _apply_overlay(canvas, photo_rect, config.style.overlay, palette["primary"])
@@ -274,7 +373,7 @@ def render(
             canvas_h,
             enforce_safe_margin=True,
         )
-        _place_logo(canvas, logo_bytes, logo_rect)
+        _place_logo(canvas, logo_bytes, logo_rect, with_pill=logo_z.overlaps_photo)
         occupied_rects.append(("logo", logo_rect))
 
     # 3. Place texts and badges
@@ -338,7 +437,18 @@ def render(
         # Background fill + WCAG AA contrast check
         if zone.background_role is not None:
             bg_hex = palette[zone.background_role]
-            _draw_filled_rect(canvas, rect, bg_hex, alpha=255)
+            if zone.kind == "badge":
+                radius = max(10, rect.height // 2)
+                _draw_soft_shadow(canvas, rect, radius, offset_y=4, blur_radius=10, opacity=95)
+                _draw_filled_rect(canvas, rect, bg_hex, alpha=255, radius=radius, border_hex=palette["on_secondary"])
+            else:
+                radius = max(10, int(round(canvas_w * 0.015)))
+                _draw_filled_rect(canvas, rect, bg_hex, alpha=255, radius=radius)
+                # Editorial accent bar on left-aligned headlines
+                if zone.name in ("headline", "headline_top") and zone.align == "left":
+                    bar_w = max(5, int(round(canvas_w * 0.008)))
+                    bar_rect = Rect(rect.x1 + 4, rect.y1 + 8, rect.x1 + 4 + bar_w, rect.y2 - 8)
+                    _draw_filled_rect(canvas, bar_rect, palette["secondary"], alpha=255, radius=bar_w // 2)
             bg_rgb = hex_to_rgb(bg_hex)
         else:
             bg_rgb = _sample_region_rgb(canvas, rect)
@@ -351,9 +461,10 @@ def render(
         )
 
         if achieved_ratio < target_ratio:
-            # Add a protective high-contrast band behind the text
+            # Add a protective high-contrast rounded band behind the text
             band_hex = palette["primary"]
-            _draw_filled_rect(canvas, rect, band_hex, alpha=220)
+            band_radius = max(10, int(round(canvas_w * 0.015)))
+            _draw_filled_rect(canvas, rect, band_hex, alpha=225, radius=band_radius)
             chosen_fg, switched, _ = ensure_wcag_aa(
                 palette["on_primary"],
                 hex_to_rgb(band_hex),
@@ -386,6 +497,7 @@ def render(
         else:
             cursor_y = rect.y1 + max(pad_y, (rect.height - fitted.text_height) // 2)
 
+        text_left_offset = pad_x + (max(10, int(round(canvas_w * 0.014))) if (zone.background_role and zone.name in ("headline", "headline_top") and zone.align == "left") else 0)
         for line in fitted.lines:
             bbox = draw.textbbox((0, 0), line, font=fitted.font)
             line_w = int(bbox[2] - bbox[0])
@@ -394,8 +506,10 @@ def render(
             elif zone.align == "right":
                 line_x = max(rect.x1 + pad_x, rect.x2 - pad_x - line_w)
             else:
-                line_x = rect.x1 + pad_x
+                line_x = rect.x1 + text_left_offset
 
+            if zone.background_role is None and zone.overlaps_photo:
+                draw.text((line_x + 2, cursor_y + 2), line, font=fitted.font, fill=(10, 15, 28))
             draw.text((line_x, cursor_y), line, font=fitted.font, fill=hex_to_rgb(chosen_fg))
             cursor_y += fitted.line_height
 
