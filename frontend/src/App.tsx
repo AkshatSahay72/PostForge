@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import { initThemeListener } from "./theme";
@@ -36,6 +36,8 @@ function WakeBanner() {
 
 function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
+  const location = useLocation();
+  const isPostEditor = location.pathname.startsWith("/posts/");
   if (loading) return <div className="page-container">Loading...</div>;
   if (!user) return <Navigate to="/login" replace />;
 
@@ -47,29 +49,31 @@ function ProtectedLayout({ children }: { children: React.ReactNode }) {
           Sign Out
         </button>
       </header>
-      <nav className="nav-links">
-        <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          Dashboard
-        </NavLink>
-        <NavLink to="/new" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          New Post
-        </NavLink>
-        <NavLink to="/growth" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          My Growth
-        </NavLink>
-        <NavLink to="/photos" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          Photos
-        </NavLink>
-        <NavLink to="/templates" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          Templates
-        </NavLink>
-        <NavLink to="/brand" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          Brand
-        </NavLink>
-        <NavLink to="/onboarding" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          Onboarding
-        </NavLink>
-      </nav>
+      {!isPostEditor && (
+        <nav className="nav-links" aria-label="Main navigation">
+          <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            Dashboard
+          </NavLink>
+          <NavLink to="/new" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            New Post
+          </NavLink>
+          <NavLink to="/growth" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            My Growth
+          </NavLink>
+          <NavLink to="/photos" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            Photos
+          </NavLink>
+          <NavLink to="/templates" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            Templates
+          </NavLink>
+          <NavLink to="/brand" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            Brand
+          </NavLink>
+          <NavLink to="/onboarding" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+            Onboarding
+          </NavLink>
+        </nav>
+      )}
       <main>{children}</main>
     </div>
   );
@@ -77,6 +81,32 @@ function ProtectedLayout({ children }: { children: React.ReactNode }) {
 
 export function App() {
   useEffect(() => initThemeListener(), []);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      const open = vv.height < window.innerHeight * 0.75;
+      if (open) {
+        document.body.dataset.keyboardOpen = "true";
+      } else {
+        delete document.body.dataset.keyboardOpen;
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
+        setTimeout(() => el.scrollIntoView({ block: "nearest", behavior: "smooth" }), 120);
+      }
+    };
+    vv.addEventListener("resize", onResize);
+    window.addEventListener("focusin", onFocusIn);
+    return () => {
+      vv.removeEventListener("resize", onResize);
+      window.removeEventListener("focusin", onFocusIn);
+    };
+  }, []);
+
   return (
     <AuthProvider>
       <BrowserRouter>
