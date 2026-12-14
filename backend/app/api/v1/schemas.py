@@ -64,6 +64,8 @@ class ShopProfileResponse(BaseModel):
     id: uuid.UUID
     name: str
     business_type: str
+    what_we_sell: str = ""
+    city: str = ""
     phone: str
     address: str
     tagline: str
@@ -75,6 +77,8 @@ class ShopProfileResponse(BaseModel):
 class ShopProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     business_type: str | None = None
+    what_we_sell: str | None = Field(default=None, max_length=250)
+    city: str | None = Field(default=None, max_length=120)
     phone: str | None = None
     address: str | None = None
     tagline: str | None = None
@@ -97,6 +101,8 @@ class BrandProfileResponse(BaseModel):
     address: str
     tagline: str
     business_type: str
+    what_we_sell: str = ""
+    city: str = ""
     tone: str
 
 
@@ -110,6 +116,8 @@ class BrandProfileUpdate(BaseModel):
     address: str | None = None
     tagline: str | None = None
     business_type: str | None = None
+    what_we_sell: str | None = Field(default=None, max_length=250)
+    city: str | None = Field(default=None, max_length=120)
     tone: str | None = None
 
     @field_validator("primary_color", "secondary_color", "accent_color")

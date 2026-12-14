@@ -32,7 +32,9 @@ class BrandProfile(Base):
     address: Mapped[str] = mapped_column(String(400), default="", nullable=False)
     tagline: Mapped[str] = mapped_column(String(250), default="", nullable=False)
     business_type: Mapped[str] = mapped_column(String(120), default="retail", nullable=False)
-    tone: Mapped[str] = mapped_column(String(80), default="trustworthy", nullable=False)
+    what_we_sell: Mapped[str] = mapped_column(String(250), default="", nullable=False)
+    city: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    tone: Mapped[str] = mapped_column(String(80), default="friendly", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )

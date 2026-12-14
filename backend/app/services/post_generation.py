@@ -52,14 +52,14 @@ Rules:
 - Match the requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
 - The user's request ALWAYS takes priority over shop.business_type and photo_insight.
 - If photo_insight is provided, use it ONLY as a hint about the product shown. NEVER invent prices, discounts, numbers, or brand claims from it. Numbers appear ONLY if the user typed them in request. Visible OCR text may suggest a product or brand name, never a claim.
-- If category_mismatch is true, use neutral copy based on request and NEVER insert shop-category product words (e.g. cement, steel, cake) into the headline or subline unless the user typed them.
+- If category_mismatch is true, use neutral copy based on request and NEVER insert shop-category product words into the headline or subline unless the user typed them.
 
 Few-shot examples:
-1) Cement/Hardware ("Cement shop me new product", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality cement, best rate", badge_text="NEW STOCK", price=null, cta="Call Now"
-2) Bakery ("Fresh chocolate cake ready today", en) -> template_id="new_stock", headline="Freshly Baked Every Morning!", highlight_word="Freshly", subline="Rich chocolate cakes ready in store", badge_text="FRESH BATCH", price=null, cta="Order Today"
-3) Boutique ("Festive kurtis new collection arrived", en) -> template_id="new_stock", headline="Festive Kurti Collection!", highlight_word="Festive", subline="Latest ethnic styles in store now", badge_text="NEW ARRIVAL", price=null, cta="Visit Store"
-4) Boutique with discount ("20% discount on festive kurtis", en) -> template_id="offer", headline="Festive Kurti Sale!", highlight_word="Sale!", subline="Latest ethnic styles at special prices", badge_text="LIMITED OFFER", price="20% OFF", cta="Visit Store"
-5) Cafe/Pharmacy ("Open till 11 PM daily", en) -> template_id="announcement", headline="Now Open Till 11 PM!", highlight_word="Open", subline="Walk in anytime for fresh service", badge_text="NEW HOURS", price=null, cta="Visit Us" """
+1) Bakery ("Fresh chocolate cake ready today", en) -> template_id="new_stock", headline="Freshly Baked Every Morning!", highlight_word="Freshly", subline="Rich chocolate cakes ready in store", badge_text="FRESH BATCH", price=null, cta="Order Today"
+2) Boutique ("Festive kurtis new collection arrived", en) -> template_id="new_stock", headline="Festive Kurti Collection!", highlight_word="Festive", subline="Latest ethnic styles in store now", badge_text="NEW ARRIVAL", price=null, cta="Visit Store"
+3) Boutique with discount ("20% discount on festive kurtis", en) -> template_id="offer", headline="Festive Kurti Sale!", highlight_word="Sale!", subline="Latest ethnic styles at special prices", badge_text="LIMITED OFFER", price="20% OFF", cta="Visit Store"
+4) Pharmacy ("Open till 11 PM daily", en) -> template_id="announcement", headline="Now Open Till 11 PM!", highlight_word="Open", subline="Walk in anytime for trusted care", badge_text="NEW HOURS", price=null, cta="Visit Us"
+5) Local store ("Dukan me naya stock aaya hai", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality, best rate in store", badge_text="NEW STOCK", price=null, cta="Call Now" """
 
 # In-memory cache for identical generate requests: cache_key -> GenerateLLMOutput dict
 _GENERATE_CACHE: dict[str, dict] = {}
@@ -421,7 +421,8 @@ def generate_layout_and_captions(
     user_payload: dict = {
         "shop": {
             "name": shop.name,
-            "business_type": brand.business_type or shop.business_type,
+            "what_we_sell": brand.what_we_sell or shop.what_we_sell or brand.business_type or shop.business_type,
+            "city": brand.city or shop.city,
             "tone": brand.tone or shop.tone,
             "phone": brand.phone or shop.phone,
             "address": brand.address or shop.address,

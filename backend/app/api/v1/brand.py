@@ -46,6 +46,8 @@ def _to_brand_response(brand: BrandProfile, storage: R2Storage) -> BrandProfileR
         address=brand.address,
         tagline=brand.tagline,
         business_type=brand.business_type,
+        what_we_sell=brand.what_we_sell or ("" if brand.business_type == "retail" else brand.business_type),
+        city=brand.city,
         tone=brand.tone,
     )
 
@@ -70,6 +72,10 @@ def update_brand(
 ) -> BrandProfileResponse:
     brand = _get_or_create_brand(db, shop_id)
     updates = payload.model_dump(exclude_unset=True)
+    if "what_we_sell" in updates and "business_type" not in updates and updates["what_we_sell"]:
+        updates["business_type"] = updates["what_we_sell"][:120]
+    elif "business_type" in updates and "what_we_sell" not in updates and updates["business_type"]:
+        updates["what_we_sell"] = updates["business_type"]
     for field, value in updates.items():
         setattr(brand, field, value)
 

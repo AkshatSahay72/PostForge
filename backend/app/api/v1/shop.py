@@ -23,6 +23,8 @@ def get_shop_profile(
         id=shop.id,
         name=shop.name,
         business_type=shop.business_type,
+        what_we_sell=shop.what_we_sell or ("" if shop.business_type == "retail" else shop.business_type),
+        city=shop.city,
         phone=shop.phone,
         address=shop.address,
         tagline=shop.tagline,
@@ -42,7 +44,12 @@ def update_shop_profile(
     if shop is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shop not found")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "what_we_sell" in updates and "business_type" not in updates and updates["what_we_sell"]:
+        updates["business_type"] = updates["what_we_sell"][:120]
+    elif "business_type" in updates and "what_we_sell" not in updates and updates["business_type"]:
+        updates["what_we_sell"] = updates["business_type"]
+    for field, value in updates.items():
         setattr(shop, field, value)
 
     db.commit()
@@ -51,6 +58,8 @@ def update_shop_profile(
         id=shop.id,
         name=shop.name,
         business_type=shop.business_type,
+        what_we_sell=shop.what_we_sell or ("" if shop.business_type == "retail" else shop.business_type),
+        city=shop.city,
         phone=shop.phone,
         address=shop.address,
         tagline=shop.tagline,
