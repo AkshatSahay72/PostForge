@@ -196,6 +196,8 @@ def create_post(
     effective_style = payload.style_level or (
         "plain" if payload.intent == "moment" else (getattr(shop, "last_style_level", None) or "designed")
     )
+    if payload.style_level is not None:
+        shop.last_style_level = payload.style_level
 
     try:
         if payload.intent == "moment":
@@ -673,7 +675,13 @@ def adjust_post(
         language=payload.language,
         valid_template_slugs=valid_slugs,
         recipe_patch=payload.recipe,
+        style_level=payload.style_level,
+        show_date_stamp=payload.show_date_stamp,
     )
+    if payload.action == "set_style_level" and payload.style_level is not None:
+        shop = db.get(Shop, shop_id)
+        if shop is not None:
+            shop.last_style_level = payload.style_level
     new_ver = _save_new_version(
         db,
         storage,

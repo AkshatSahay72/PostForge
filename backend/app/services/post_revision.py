@@ -1,5 +1,6 @@
 import json
 import re
+from typing import Literal
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -181,6 +182,8 @@ def apply_quick_adjust(
     language: LanguageCode | None = None,
     valid_template_slugs: set[str] | None = None,
     recipe_patch: dict | None = None,
+    style_level: Literal["plain", "simple", "designed"] | None = None,
+    show_date_stamp: bool | None = None,
 ) -> RenderConfig:
     """Deterministic no-LLM JSON edit for quick-adjust UI buttons."""
     data = current.model_dump()
@@ -242,5 +245,11 @@ def apply_quick_adjust(
         merged = {**cur_recipe, **{k: v for k, v in recipe_patch.items() if v is not None}}
         data["recipe"] = RecipeSpec.model_validate(merged).model_dump()
         data["schema_version"] = 3
+
+    elif action == "set_style_level":
+        if style_level is not None:
+            data["style_level"] = style_level
+        if show_date_stamp is not None:
+            data["show_date_stamp"] = show_date_stamp
 
     return RenderConfig.model_validate(data)

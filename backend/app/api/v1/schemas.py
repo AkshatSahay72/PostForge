@@ -202,10 +202,13 @@ class PostAdjustRequest(BaseModel):
         "cycle_color_scheme",
         "different_look",
         "set_recipe",
+        "set_style_level",
     ]
     template_id: str | None = None
     language: Literal["en", "hi", "pa", "hinglish"] | None = None
     recipe: dict | None = None
+    style_level: Literal["plain", "simple", "designed"] | None = None
+    show_date_stamp: bool | None = None
 
 
 class PostVersionResponse(BaseModel):

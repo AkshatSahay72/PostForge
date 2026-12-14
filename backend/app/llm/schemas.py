@@ -93,4 +93,5 @@ AdjustAction = Literal[
     "cycle_color_scheme",
     "different_look",
     "set_recipe",
+    "set_style_level",
 ]

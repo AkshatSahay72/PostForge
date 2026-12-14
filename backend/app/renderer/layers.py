@@ -35,6 +35,7 @@ from app.renderer.layout import (
     Rect,
     compute_focus_rect,
     fit_text_in_box,
+    load_font,
     zone_to_rect,
 )
 from app.renderer.schemas import (
@@ -464,6 +465,283 @@ def _scrim_alpha_for_profile(overlay: str, profile: PhotoProfile | None) -> int:
     return base
 
 
+def _finalize_canvas_result(
+    canvas: Image.Image,
+    out_w: int,
+    out_h: int,
+    quality: QualityMode,
+    warnings: list[RenderWarning],
+) -> RenderResult:
+    final_rgb = canvas.convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    if quality == "preview":
+        final_rgb.save(out, format="JPEG", quality=84, optimize=True)
+        mime_type = "image/jpeg"
+    else:
+        final_rgb.save(out, format="PNG", optimize=True)
+        mime_type = "image/png"
+    return RenderResult(
+        image_bytes=out.getvalue(),
+        mime_type=mime_type,
+        width=out_w,
+        height=out_h,
+        warnings=warnings,
+    )
+
+
+def _draw_date_stamp_badge(canvas: Image.Image, canvas_w: int, canvas_h: int, bg_hex: str, fg_hex: str) -> None:
+    from datetime import datetime
+
+    stamp = datetime.now().strftime("%d %b").upper()
+    pad_x = max(18, canvas_w // 60)
+    pad_y = max(10, canvas_h // 110)
+    layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    font_sz = max(24, canvas_w // 38)
+    font = load_font("en", "NotoSans", font_sz, is_display=False)
+    bbox = d.textbbox((0, 0), stamp, font=font)
+    tw, th = int(bbox[2] - bbox[0]), int(bbox[3] - bbox[1])
+    bw, bh = tw + pad_x * 2, th + pad_y * 2
+    x2 = canvas_w - max(48, canvas_w // 20)
+    x1 = x2 - bw
+    y1 = max(48, canvas_h // 22)
+    y2 = y1 + bh
+    d.rounded_rectangle([x1, y1, x2, y2], radius=bh // 2, fill=(*hex_to_rgb(bg_hex), 220))
+    d.text((x1 + pad_x, y1 + pad_y - int(bbox[1])), stamp, font=font, fill=(*hex_to_rgb(fg_hex), 255))
+    canvas.alpha_composite(layer)
+
+
+def _render_plain_level(
+    config: RenderConfig,
+    brand: BrandSpec,
+    photo_bytes: bytes,
+    quality: QualityMode,
+    *,
+    logo_bytes: bytes | None,
+    aspect: AspectRatio,
+    photo_profile: PhotoProfile | None,
+    out_w: int,
+    out_h: int,
+    canvas_w: int,
+    canvas_h: int,
+) -> RenderResult:
+    """Plain style: photo-only layout with optional small watermark and optional 1-line caption on soft fade."""
+    warnings: list[RenderWarning] = []
+    full_rect = Rect(0, 0, canvas_w, canvas_h)
+    palette = resolve_palette(brand, config.style.color_scheme)
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (24, 24, 27, 255))
+    effective_focus = _effective_focus(config.photo.focus, photo_profile)
+
+    if photo_bytes:
+        _place_photo_layer(
+            canvas,
+            photo_bytes,
+            full_rect,
+            "cover",
+            effective_focus,
+            palette,
+            is_full_bleed=True,
+            cutout_bytes=None,
+            photo_profile=photo_profile,
+        )
+
+    # Optional 1-line caption at bottom on a soft fade
+    caption_text = (config.headline or "").strip()
+    if not caption_text:
+        for t in config.texts:
+            if t.zone in ("headline", "headline_top") and t.text.strip():
+                caption_text = t.text.strip()
+                break
+
+    if caption_text:
+        scrim = gradient_scrim(canvas_w, canvas_h, "#0B1120", start_ratio=0.70, end_ratio=1.0, max_alpha=185)
+        canvas.alpha_composite(scrim)
+        margin_x = max(56, int(round(canvas_w * 0.055)))
+        cap_rect = Rect(margin_x, canvas_h - int(round(canvas_h * 0.14)), canvas_w - margin_x, canvas_h - int(round(canvas_h * 0.045)))
+        t_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(t_layer)
+        fitted = fit_text_in_box(
+            d,
+            caption_text,
+            config.language,
+            brand.font_choice,
+            "medium",
+            canvas_w,
+            cap_rect.width,
+            cap_rect.height,
+            is_display=False,
+        )
+        bg_sample = _sample_region_rgb(canvas, cap_rect)
+        fg_hex, _, _ = ensure_wcag_aa("#FFFFFF", bg_sample, palette, large_text=True)
+        cy = cap_rect.y1 + max(0, (cap_rect.height - fitted.text_height) // 2)
+        for line in fitted.lines[:2]:
+            draw_text_line_with_effects(
+                t_layer,
+                (cap_rect.x1, cy),
+                line,
+                fitted.font,
+                fg_hex,
+                shadow_offset=(0, 3),
+                shadow_blur=8,
+                shadow_rgb=(0, 0, 0),
+            )
+            cy += fitted.line_height
+        canvas.alpha_composite(t_layer)
+
+    # Optional subtle watermark (logo or shop name) top-left
+    margin_tl = max(48, int(round(canvas_w * 0.045)))
+    if logo_bytes:
+        logo_h = max(72, int(round(canvas_h * 0.065)))
+        logo_rect = Rect(margin_tl, margin_tl, margin_tl + int(logo_h * 2.2), margin_tl + logo_h)
+        _place_logo(canvas, logo_bytes, logo_rect)
+    elif brand.shop_name:
+        wm_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        wd = ImageDraw.Draw(wm_layer)
+        wm_font = load_font("en", "NotoSans", max(26, canvas_w // 34), is_display=False)
+        wm_rect = Rect(margin_tl, margin_tl, margin_tl + canvas_w // 2, margin_tl + max(48, canvas_h // 22))
+        wm_bg = _sample_region_rgb(canvas, wm_rect)
+        wm_fg, _, _ = ensure_wcag_aa("#FFFFFF", wm_bg, palette, large_text=False)
+        draw_text_line_with_effects(
+            wm_layer,
+            (margin_tl, margin_tl),
+            brand.shop_name,
+            wm_font,
+            wm_fg,
+            shadow_offset=(0, 2),
+            shadow_blur=6,
+            shadow_rgb=(0, 0, 0),
+        )
+        canvas.alpha_composite(wm_layer)
+
+    if getattr(config, "show_date_stamp", False):
+        _draw_date_stamp_badge(canvas, canvas_w, canvas_h, "#111827", "#FFFFFF")
+
+    return _finalize_canvas_result(canvas, out_w, out_h, quality, warnings)
+
+
+def _render_simple_level(
+    config: RenderConfig,
+    brand: BrandSpec,
+    photo_bytes: bytes,
+    quality: QualityMode,
+    *,
+    logo_bytes: bytes | None,
+    aspect: AspectRatio,
+    photo_profile: PhotoProfile | None,
+    out_w: int,
+    out_h: int,
+    canvas_w: int,
+    canvas_h: int,
+) -> RenderResult:
+    """Simple style: clean polaroid/framed card with optional date stamp and caption strip."""
+    warnings: list[RenderWarning] = []
+    palette = resolve_palette(brand, config.style.color_scheme)
+    canvas = vertical_gradient(canvas_w, canvas_h, "#F4F1EC", "#E8E3DA")
+
+    # Polaroid outer card
+    pad_x = int(round(canvas_w * 0.065))
+    pad_top = int(round(canvas_h * 0.055))
+    pad_bot = int(round(canvas_h * 0.055))
+    card_rect = Rect(pad_x, pad_top, canvas_w - pad_x, canvas_h - pad_bot)
+
+    card_shadow = soft_drop_shadow(
+        (canvas_w, canvas_h),
+        (card_rect.x1, card_rect.y1, card_rect.x2, card_rect.y2),
+        radius=max(18, canvas_w // 45),
+        offset=(0, max(12, canvas_h // 80)),
+        blur_radius=max(24, canvas_w // 32),
+        opacity=75,
+    )
+    canvas.alpha_composite(card_shadow)
+
+    card_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(card_layer)
+    cd.rounded_rectangle(
+        [card_rect.x1, card_rect.y1, card_rect.x2, card_rect.y2],
+        radius=max(18, canvas_w // 45),
+        fill=(255, 255, 255, 255),
+        outline=(226, 222, 214, 255),
+        width=max(2, canvas_w // 400),
+    )
+    canvas.alpha_composite(card_layer)
+
+    inner_pad = max(28, int(round(canvas_w * 0.03)))
+    strip_h = int(round(card_rect.height * 0.22))
+    photo_rect = Rect(
+        card_rect.x1 + inner_pad,
+        card_rect.y1 + inner_pad,
+        card_rect.x2 - inner_pad,
+        card_rect.y2 - strip_h - inner_pad // 2,
+    )
+    effective_focus = _effective_focus(config.photo.focus, photo_profile)
+    if photo_bytes:
+        _place_photo_layer(
+            canvas,
+            photo_bytes,
+            photo_rect,
+            "cover",
+            effective_focus,
+            palette,
+            is_full_bleed=False,
+            cutout_bytes=None,
+            photo_profile=photo_profile,
+        )
+
+    # Caption + shop name + optional date stamp in bottom strip
+    caption_text = (config.headline or "").strip()
+    if not caption_text:
+        for t in config.texts:
+            if t.zone in ("headline", "headline_top") and t.text.strip():
+                caption_text = t.text.strip()
+                break
+    sub_text = (config.subline or "").strip()
+
+    strip_rect = Rect(
+        card_rect.x1 + inner_pad,
+        photo_rect.y2 + inner_pad // 2,
+        card_rect.x2 - inner_pad,
+        card_rect.y2 - inner_pad // 2,
+    )
+    t_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    td = ImageDraw.Draw(t_layer)
+    fg_hex, _, _ = ensure_wcag_aa("#111827", "#FFFFFF", palette, large_text=False)
+
+    cur_y = strip_rect.y1 + max(8, strip_h // 10)
+    if caption_text:
+        cap_fit = fit_text_in_box(
+            td,
+            caption_text,
+            config.language,
+            brand.font_choice,
+            "medium",
+            canvas_w,
+            strip_rect.width,
+            int(strip_rect.height * 0.52),
+            is_display=False,
+        )
+        for line in cap_fit.lines[:2]:
+            td.text((strip_rect.x1, cur_y), line, font=cap_fit.font, fill=(*hex_to_rgb(fg_hex), 255))
+            cur_y += cap_fit.line_height
+
+    meta_parts: list[str] = []
+    if brand.shop_name:
+        meta_parts.append(brand.shop_name)
+    if sub_text and len(sub_text) <= 44:
+        meta_parts.append(sub_text)
+    if getattr(config, "show_date_stamp", False):
+        from datetime import datetime
+
+        meta_parts.append(datetime.now().strftime("%d %b %Y"))
+    meta_line = "  |  ".join(meta_parts)
+    if meta_line:
+        meta_font = load_font(config.language, "NotoSans", max(24, canvas_w // 36), is_display=False)
+        meta_fg, _, _ = ensure_wcag_aa("#4B5563", "#FFFFFF", palette, large_text=False)
+        td.text((strip_rect.x1, max(cur_y + 4, strip_rect.y2 - max(36, canvas_h // 32))), meta_line, font=meta_font, fill=(*hex_to_rgb(meta_fg), 255))
+
+    canvas.alpha_composite(t_layer)
+    return _finalize_canvas_result(canvas, out_w, out_h, quality, warnings)
+
+
 def render_layered(
     config: RenderConfig,
     template: TemplateSpec,
@@ -480,6 +758,36 @@ def render_layered(
     out_w, out_h = _target_dimensions(quality, aspect)
     scale = 2
     canvas_w, canvas_h = out_w * scale, out_h * scale
+
+    style_level = getattr(config, "style_level", "designed")
+    if style_level == "plain":
+        return _render_plain_level(
+            config,
+            brand,
+            photo_bytes,
+            quality,
+            logo_bytes=logo_bytes,
+            aspect=aspect,
+            photo_profile=photo_profile,
+            out_w=out_w,
+            out_h=out_h,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+        )
+    if style_level == "simple":
+        return _render_simple_level(
+            config,
+            brand,
+            photo_bytes,
+            quality,
+            logo_bytes=logo_bytes,
+            aspect=aspect,
+            photo_profile=photo_profile,
+            out_w=out_w,
+            out_h=out_h,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+        )
 
     recipe = getattr(config, "recipe", None)
     if recipe is not None:
