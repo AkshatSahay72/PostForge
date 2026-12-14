@@ -184,6 +184,9 @@ def apply_quick_adjust(
     recipe_patch: dict | None = None,
     style_level: Literal["plain", "simple", "designed"] | None = None,
     show_date_stamp: bool | None = None,
+    text_amount: Literal["minimal", "normal", "story"] | None = None,
+    slots_patch: dict | None = None,
+    allowed_source_text: str | None = None,
 ) -> RenderConfig:
     """Deterministic no-LLM JSON edit for quick-adjust UI buttons."""
     data = current.model_dump()
@@ -251,5 +254,18 @@ def apply_quick_adjust(
             data["style_level"] = style_level
         if show_date_stamp is not None:
             data["show_date_stamp"] = show_date_stamp
+
+    elif action == "set_text_amount" and text_amount is not None:
+        data["text_amount"] = text_amount
+        data["schema_version"] = max(4, int(data.get("schema_version") or 4))
+
+    elif action == "set_slots" and slots_patch:
+        for slot_key in ("hook", "story_line", "detail_chips", "closing", "signoff", "headline", "subline", "cta"):
+            if slot_key in slots_patch:
+                data[slot_key] = slots_patch[slot_key]
+        updated_cfg = RenderConfig.model_validate(data)
+        if allowed_source_text is not None:
+            validate_copy_fields(updated_cfg, None, allowed_source_text)
+        return updated_cfg
 
     return RenderConfig.model_validate(data)

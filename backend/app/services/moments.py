@@ -55,6 +55,14 @@ class _MomentLLMOutput(BaseModel):
 
     headline: str
     subline: str = ""
+    hook: str | None = None
+    story_line: str | None = None
+    detail_chips: list[str] = Field(default_factory=list, max_length=3)
+    closing: str | None = None
+    signoff: str | None = None
+    story_caption: str | None = None
+    narrative_angle: str | None = None
+    suggested_facts: list[str] = Field(default_factory=list, max_length=3)
     captions: list[str] = Field(default_factory=list, max_length=2)
 
 
@@ -176,35 +184,54 @@ def generate_moment_layout_and_captions(
     description: str,
     language: LanguageCode,
     style_level: StyleLevel = "plain",
+    *,
+    confirmed_facts: list[str] | None = None,
+    history_summary: dict | None = None,
+    text_amount: str = "normal",
 ) -> tuple[GenerateLLMOutput, bool, str | None]:
     """Single-call LLM generator for Daily Moments; falls back cleanly on quota/LLM errors."""
     settings = get_settings()
     try:
         check_daily_quota(db, shop)
     except QuotaExceededError as exc:
-        return build_moment_fallback(shop, brand, moment_type, description, language, style_level), True, str(exc)
+        out = build_moment_fallback(shop, brand, moment_type, description, language, style_level)
+        out.config.text_amount = text_amount  # type: ignore[assignment]
+        return out, True, str(exc)
 
-    user_prompt = json.dumps(
-        {
-            "shop": {
-                "name": shop.name,
-                "what_we_sell": brand.what_we_sell or shop.what_we_sell or shop.business_type,
-                "city": brand.city or shop.city,
-                "tone": brand.tone or shop.tone,
-            },
-            "moment_type": moment_type,
-            "language": language,
-            "request": (description or moment_type.replace("_", " ")).strip(),
+    payload_dict: dict = {
+        "shop": {
+            "name": shop.name,
+            "what_we_sell": brand.what_we_sell or shop.what_we_sell or shop.business_type,
+            "city": brand.city or shop.city,
+            "tone": brand.tone or shop.tone,
         },
-        ensure_ascii=False,
-    )
+        "moment_type": moment_type,
+        "language": language,
+        "text_amount": text_amount,
+        "today_date": datetime.now(timezone.utc).strftime("%d %b %Y"),
+        "request": (description or moment_type.replace("_", " ")).strip(),
+    }
+    if confirmed_facts:
+        payload_dict["confirmed_facts"] = confirmed_facts[:8]
+    if history_summary:
+        payload_dict["history"] = {
+            k: v for k, v in history_summary.items() if k not in ("summary_hash", "facts_version")
+        }
+    user_prompt = json.dumps(payload_dict, ensure_ascii=False)
 
     last_err: str | None = None
-    allowed_source = f"{description} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''}"
+    facts_joined = " ".join(confirmed_facts or [])
+    hist_joined = " ".join(str(x) for x in ((history_summary or {}).get("recent_topics") or []) + ((history_summary or {}).get("recent_products") or []))
+    today_str = datetime.now(timezone.utc).strftime("%d %b %Y %A %B")
+    allowed_source = (
+        f"{description} {facts_joined} {hist_joined} {today_str} "
+        f"{shop.name or ''} {brand.city or shop.city or ''} {brand.what_we_sell or shop.what_we_sell or ''} "
+        f"{brand.phone or shop.phone or ''} {brand.address or shop.address or ''}"
+    )
     for attempt in range(2):
         try:
             prompt_msg = user_prompt if attempt == 0 else f"{user_prompt}\n\nFix validation error: {last_err}"
-            res = provider.complete_json(MOMENT_SYSTEM_PROMPT, prompt_msg, max_tokens=min(400, settings.groq_max_tokens))
+            res = provider.complete_json(MOMENT_SYSTEM_PROMPT, prompt_msg, max_tokens=min(480, settings.groq_max_tokens))
             db.add(
                 LLMUsageLog(
                     shop_id=shop.id,
@@ -217,8 +244,10 @@ def generate_moment_layout_and_captions(
                 )
             )
             parsed = _MomentLLMOutput.model_validate_json(res.content)
+            hook_txt = parsed.hook or parsed.headline
+            story_txt = parsed.story_line or parsed.subline
             cfg = RenderConfig(
-                schema_version=3,
+                schema_version=4,
                 template_id="new_stock",
                 photo=PhotoConfig(zone="photo_main", fit="cover"),
                 headline=parsed.headline,
@@ -230,10 +259,22 @@ def generate_moment_layout_and_captions(
                 show_date_stamp=(style_level == "simple"),
                 style=StyleConfig(overlay="gradient_bottom", color_scheme="default"),
                 recipe=RecipeSpec(layout_family="full_bleed_bottom", palette_strategy="photo_only", background_style="gradient"),
+                hook=hook_txt,
+                story_line=story_txt,
+                detail_chips=list(parsed.detail_chips or [])[:3],
+                closing=parsed.closing,
+                signoff=parsed.signoff,
+                text_amount=text_amount,  # type: ignore[arg-type]
+                story_caption=parsed.story_caption or (parsed.captions[1] if len(parsed.captions) > 1 else None),
+                narrative_angle=parsed.narrative_angle or ((history_summary or {}).get("suggested_angle")),
             )
             validate_copy_fields(cfg, parsed.captions, allowed_source)
             captions = parsed.captions or build_moment_fallback(shop, brand, moment_type, description, language, style_level).captions
-            return GenerateLLMOutput(config=cfg, captions=captions[:2]), False, None
+            return GenerateLLMOutput(
+                config=cfg,
+                captions=captions[:2],
+                suggested_facts=list(parsed.suggested_facts or [])[:3],
+            ), False, None
         except (LLMRateLimitError, LLMProviderError) as exc:
             last_err = str(exc)
             break

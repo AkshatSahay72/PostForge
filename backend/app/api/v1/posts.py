@@ -18,6 +18,7 @@ from app.api.v1.schemas import (
     PostVariantPreview,
     PostVersionResponse,
     ShopActivityResponse,
+    ShopFactResponse,
 )
 from app.api.v1.templates import _ensure_starter_templates
 from app.core.database import get_db
@@ -31,6 +32,12 @@ from app.services.moments import (
     generate_moment_layout_and_captions,
     get_moment_ideas,
     get_shop_activity,
+)
+from app.services.shop_memory import (
+    add_shop_fact,
+    build_compact_history_summary,
+    get_confirmed_facts,
+    update_shop_memory_from_post,
 )
 from app.services.post_generation import (
     QuotaExceededError,
@@ -198,6 +205,13 @@ def create_post(
     )
     if payload.style_level is not None:
         shop.last_style_level = payload.style_level
+    effective_text_amount = payload.text_amount or (getattr(shop, "last_text_amount", None) or "normal")
+    if payload.text_amount is not None:
+        shop.last_text_amount = payload.text_amount
+
+    confirmed_fact_rows = get_confirmed_facts(db, shop_id)
+    confirmed_facts = [f.text for f in confirmed_fact_rows]
+    history_summary = build_compact_history_summary(db, shop_id)
 
     try:
         if payload.intent == "moment":
@@ -210,6 +224,9 @@ def create_post(
                 description=payload.description,
                 language=payload.language,
                 style_level=effective_style,
+                confirmed_facts=confirmed_facts,
+                history_summary=history_summary,
+                text_amount=effective_text_amount,
             )
             if payload.show_date_stamp:
                 llm_out.config = llm_out.config.model_copy(update={"show_date_stamp": True})
@@ -225,11 +242,16 @@ def create_post(
                 language=payload.language,
                 photo_profile=photo.photo_profile,
                 recent_recipes=recent_recipes,
+                confirmed_facts=confirmed_facts,
+                history_summary=history_summary,
+                text_amount=effective_text_amount,
             )
+            updates: dict = {"text_amount": effective_text_amount}
             if effective_style != "designed":
-                llm_out.config = llm_out.config.model_copy(update={"style_level": effective_style})
+                updates["style_level"] = effective_style
             if payload.show_date_stamp:
-                llm_out.config = llm_out.config.model_copy(update={"show_date_stamp": True})
+                updates["show_date_stamp"] = True
+            llm_out.config = llm_out.config.model_copy(update=updates)
     except InvalidReviseInstructionError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except QuotaExceededError as exc:
@@ -354,11 +376,47 @@ def create_post(
                 seed=llm_out.config.recipe.seed,
             )
         )
+
+    # Update rolling shop story memory (no LLM call)
+    update_shop_memory_from_post(
+        db,
+        shop_id,
+        topic=payload.description[:60],
+        hook=llm_out.config.hook or llm_out.config.headline,
+        opening=(llm_out.captions[0][:70] if llm_out.captions else None),
+        product_hint=(photo_profile.category_guess if photo_profile and photo_profile.category_guess else None),
+        narrative_angle=llm_out.config.narrative_angle or history_summary.get("suggested_angle"),
+    )
+
+    # Store any newly suggested facts with status="suggested" (never used until confirmed)
+    suggested_fact_responses: list[ShopFactResponse] = []
+    for raw_fact in (llm_out.suggested_facts or [])[:3]:
+        txt = " ".join(str(raw_fact).strip().split())
+        if len(txt) >= 4:
+            try:
+                f_row = add_shop_fact(db, shop_id, txt, category="general", source="owner_edit", status="suggested")
+                if f_row.status == "suggested":
+                    suggested_fact_responses.append(
+                        ShopFactResponse(
+                            id=f_row.id,
+                            shop_id=f_row.shop_id,
+                            text=f_row.text,
+                            category=f_row.category,
+                            source=f_row.source,
+                            status=f_row.status,
+                            created_at=f_row.created_at,
+                        )
+                    )
+            except Exception:
+                pass
+
     db.commit()
     db.refresh(post)
     db.refresh(version)
 
-    return _to_post_response(post, version, storage, used_fallback=used_fallback, variants=variants)
+    resp = _to_post_response(post, version, storage, used_fallback=used_fallback, variants=variants)
+    resp.suggested_facts = suggested_fact_responses
+    return resp
 
 
 @router.get("", response_model=list[PostResponse])
@@ -667,21 +725,36 @@ def adjust_post(
         .all()
     )
 
-    current_config = RenderConfig.model_validate(ver.config_json)
-    new_config = apply_quick_adjust(
-        current_config,
-        payload.action,
-        template_id=payload.template_id,
-        language=payload.language,
-        valid_template_slugs=valid_slugs,
-        recipe_patch=payload.recipe,
-        style_level=payload.style_level,
-        show_date_stamp=payload.show_date_stamp,
+    shop = db.get(Shop, shop_id)
+    brand = _get_or_create_brand(db, shop_id)
+    facts_txt = " ".join(f.text for f in get_confirmed_facts(db, shop_id))
+    allowed_src = (
+        f"{post.description} {facts_txt} "
+        f"{shop.name if shop else ''} {brand.city or (shop.city if shop else '')} "
+        f"{brand.phone or (shop.phone if shop else '')} {brand.address or (shop.address if shop else '')}"
     )
-    if payload.action == "set_style_level" and payload.style_level is not None:
-        shop = db.get(Shop, shop_id)
-        if shop is not None:
-            shop.last_style_level = payload.style_level
+
+    current_config = RenderConfig.model_validate(ver.config_json)
+    try:
+        new_config = apply_quick_adjust(
+            current_config,
+            payload.action,
+            template_id=payload.template_id,
+            language=payload.language,
+            valid_template_slugs=valid_slugs,
+            recipe_patch=payload.recipe,
+            style_level=payload.style_level,
+            show_date_stamp=payload.show_date_stamp,
+            text_amount=payload.text_amount,
+            slots_patch=payload.slots,
+            allowed_source_text=allowed_src,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    if payload.action == "set_style_level" and payload.style_level is not None and shop is not None:
+        shop.last_style_level = payload.style_level
+    if payload.action == "set_text_amount" and payload.text_amount is not None and shop is not None:
+        shop.last_text_amount = payload.text_amount
     new_ver = _save_new_version(
         db,
         storage,

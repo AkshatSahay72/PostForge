@@ -37,6 +37,12 @@ from app.renderer.schemas import (
     TypePairing,
     ZoneSpec,
 )
+from app.services.grounding import (
+    _DIGIT_TRANSLATION,
+    extract_numeric_and_currency_tokens,
+    strip_unallowed_numbers,
+    validate_grounded_copy,
+)
 from app.renderer.templates import STARTER_TEMPLATES, TEMPLATE_ALIASES
 
 GENERATE_SYSTEM_PROMPT = """You are an art director for small local shops of ANY kind. Return ONLY valid JSON:
@@ -55,13 +61,19 @@ GENERATE_SYSTEM_PROMPT = """You are an art director for small local shops of ANY
   "price": "<optional, ONLY if user typed a price/discount>",
   "cta": "<short CTA e.g. Visit Today or Call Now>",
   "language": "en|hi|pa|hinglish",
-  "captions": ["<caption 1 with hashtags>", "<caption 2 with hashtags>"]
+  "hook": "<max 6 words hook, same as or punchier than headline>",
+  "story_line": "<optional 1 natural sentence max 14 words grounded ONLY in request/confirmed_facts/history>",
+  "detail_chips": ["<max 3 short chips of 1-3 words>"],
+  "closing": "<optional short closing max 10 words>",
+  "narrative_angle": "gratitude|behind_the_scenes|local_pride|tip|customer_first",
+  "suggested_facts": ["<optional enduring shop fact the owner explicitly stated in request, NEVER inferred>"],
+  "captions": ["<short caption with hashtags>", "<story caption with hashtags>"]
 }
 Rules:
 - NEVER output raw x, y, width, height, or hex colors.
-- Avoid repeating layout_family or background_style listed in recent_recipes.
-- NEVER copy the user's raw input verbatim as headline.
-- NEVER invent numbers, percentages, prices, or currency symbols unless that exact number appears in request.
+- Avoid repeating layout_family or background_style listed in recent_recipes, and avoid hooks listed in history.avoid_hooks.
+- NEVER copy the user's raw input verbatim as headline/hook.
+- NEVER invent numbers, years, percentages, prices, currency symbols, names, places, customers, awards, or claims (like best, cheapest, #1, pure, certified, since). Use ONLY information from request, confirmed_facts, history, shop profile, city, and today's date.
 - highlight_word MUST be a key non-numeric word inside headline.
 - User request ALWAYS takes priority over shop.what_we_sell and photo_insight. If category_mismatch is true, use neutral copy and NEVER insert shop-category words.
 - Match requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
@@ -248,8 +260,11 @@ def _parse_llm_generation_json(
         alignment="left" if art.layout_family in ("split_left", "split_right", "big_type_poster") else "center",
         seed=seed,
     )
+    hook_txt = art.hook or art.headline
+    story_txt = art.story_line or art.subline
+    closing_txt = art.closing or art.cta
     cfg = RenderConfig(
-        schema_version=3,
+        schema_version=4,
         template_id=tpl_slug,
         photo=PhotoConfig(zone="photo_main", fit="cover"),
         headline=art.headline,
@@ -261,8 +276,19 @@ def _parse_llm_generation_json(
         language=art.language,
         style=StyleConfig(overlay="gradient_bottom", color_scheme="default"),
         recipe=recipe,
+        hook=hook_txt,
+        story_line=story_txt,
+        detail_chips=list(art.detail_chips or [])[:3],
+        closing=closing_txt,
+        signoff=art.signoff,
+        story_caption=art.story_caption or (art.captions[1] if len(art.captions) > 1 else None),
+        narrative_angle=art.narrative_angle,
     )
-    return GenerateLLMOutput(config=cfg, captions=art.captions)
+    return GenerateLLMOutput(
+        config=cfg,
+        captions=art.captions,
+        suggested_facts=list(art.suggested_facts or [])[:3],
+    )
 
 
 def build_deterministic_fallback(
@@ -281,11 +307,11 @@ def build_deterministic_fallback(
     if language == "hi":
         headline, highlight = "नया स्टॉक उपलब्ध है!", "नया"
         badge = "नया स्टॉक"
-        subline = (desc_clean[:50] if desc_clean else brand.tagline or "बेहतरीन क्वालिटी और सही दाम")
+        subline = (desc_clean[:50] if desc_clean else brand.tagline or "अच्छी क्वालिटी और सही दाम")
         cta = "अभी संपर्क करें"
         captions = [
             f"{shop.name}: {headline} {subline}। संपर्क: {brand.phone or shop.phone} #NewStock #LocalShop",
-            f"{shop.name} पर बेहतरीन ऑफर और ताज़ा स्टॉक! {brand.address or shop.address} #Quality #Offer",
+            f"{shop.name} पर नया स्टॉक उपलब्ध है! {brand.address or shop.address} #Quality #LocalShop",
         ]
     elif language == "pa":
         headline, highlight = "ਨਵਾਂ ਸਟਾਕ ਆ ਗਿਆ!", "ਨਵਾਂ"
@@ -294,16 +320,16 @@ def build_deterministic_fallback(
         cta = "ਹੁਣੇ ਕਾਲ ਕਰੋ"
         captions = [
             f"{shop.name}: {headline} {subline}। ਫੋਨ: {brand.phone or shop.phone} #NewStock #PunjabBusiness",
-            f"{shop.name} ਵਿਖੇ ਵਧੀਆ ਸਟਾਕ ਉਪਲਬਧ ਹੈ! {brand.address or shop.address} #Quality #BestPrice",
+            f"{shop.name} ਵਿਖੇ ਨਵਾਂ ਸਟਾਕ ਉਪਲਬਧ ਹੈ! {brand.address or shop.address} #Quality #LocalShop",
         ]
     elif language == "hinglish":
         headline, highlight = "Naya Stock Aa Gaya!", "Naya"
         badge = "NEW STOCK"
-        subline = (desc_clean[:55] if desc_clean else "Best quality, best rate at our store")
+        subline = (desc_clean[:55] if desc_clean else "Fresh quality items now at our store")
         cta = "Call Now"
         captions = [
             f"{shop.name}: {headline} {subline}. Call {brand.phone or shop.phone or 'us'}! #NayaStock #LocalShop",
-            f"Visit {shop.name} today for best rates! {brand.address or shop.address} #Quality #BestPrice",
+            f"Visit {shop.name} today for fresh stock! {brand.address or shop.address} #Quality #LocalShop",
         ]
     else:
         if resolved_tpl == "offer":
@@ -315,11 +341,11 @@ def build_deterministic_fallback(
         else:
             headline, highlight = "Fresh Arrivals In Store!", "Fresh"
             badge = "NEW STOCK"
-        subline = (desc_clean[:55] if desc_clean else brand.tagline or "Quality products at great prices")
+        subline = (desc_clean[:55] if desc_clean else brand.tagline or "Quality products ready at our store")
         cta = "Visit Today"
         captions = [
             f"{shop.name}: {headline} {subline}. Call {brand.phone or shop.phone or 'us'}! #NewArrivals #LocalBusiness",
-            f"Shop fresh stock at {shop.name}! {brand.address or shop.address} #Quality #BestValue",
+            f"Shop fresh stock at {shop.name}! {brand.address or shop.address} #Quality #LocalShop",
         ]
 
     recipe = pick_fallback_recipe(
@@ -342,39 +368,26 @@ def build_deterministic_fallback(
             language=language,
             style=StyleConfig(overlay="gradient_bottom", color_scheme="default"),
             recipe=recipe,
+            hook=headline,
+            story_line=subline,
+            closing=cta,
         ),
         captions=captions,
     )
-    in_nums, in_syms = _extract_numeric_and_currency_tokens(description)
-    out.config.subline = _strip_unallowed_numbers(out.config.subline or "", in_nums, in_syms) or "Best quality in store"
-    shop_ctx = f"{description} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
+    in_nums, in_syms = extract_numeric_and_currency_tokens(description)
+    out.config.subline = strip_unallowed_numbers(out.config.subline or "", in_nums, in_syms) or "Fresh items ready in store"
+    out.config.story_line = out.config.subline
+    shop_ctx = f"{description} {shop.name or ''} {brand.city or shop.city or ''} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
     validate_copy_fields(out.config, out.captions, shop_ctx)
     return out
 
 
-_DIGIT_TRANSLATION = str.maketrans("०१२३४५६७८९੦੧੨੩੪੫੬੭੮੯", "01234567890123456789")
-_NUM_PATTERN = re.compile(r"\d+")
-_CURRENCY_PATTERN = re.compile(r"(?:[₹$€£%]|\brs\.?\b|\binr\b)", re.IGNORECASE)
-
-
 def _extract_numeric_and_currency_tokens(text: str) -> tuple[set[str], set[str]]:
-    normalized = text.translate(_DIGIT_TRANSLATION)
-    numbers = set(_NUM_PATTERN.findall(normalized))
-    symbols = {m.lower().rstrip(".") for m in _CURRENCY_PATTERN.findall(normalized)}
-    return numbers, symbols
+    return extract_numeric_and_currency_tokens(text)
 
 
 def _strip_unallowed_numbers(text: str, allowed_nums: set[str], allowed_syms: set[str]) -> str:
-    """Strip any digit sequence, %, or currency token not present in the allowed source text."""
-    if not text:
-        return text
-    out_words: list[str] = []
-    for tok in text.split():
-        nums, syms = _extract_numeric_and_currency_tokens(tok)
-        if (nums - allowed_nums) or (syms - allowed_syms):
-            continue
-        out_words.append(tok)
-    return " ".join(out_words).strip()
+    return strip_unallowed_numbers(text, allowed_nums, allowed_syms)
 
 
 def validate_copy_fields(
@@ -382,27 +395,8 @@ def validate_copy_fields(
     captions: list[str] | None,
     allowed_source_text: str,
 ) -> None:
-    """Ensure NO output text field or caption invents digits, %, prices, or currency symbols."""
-    input_nums, input_syms = _extract_numeric_and_currency_tokens(allowed_source_text)
-
-    for field_name in ("headline", "subline", "badge_text", "price", "cta"):
-        val = getattr(cfg, field_name, None)
-        if not val:
-            continue
-        out_nums, out_syms = _extract_numeric_and_currency_tokens(val)
-        if (out_nums - input_nums) or (out_syms - input_syms):
-            raise ValueError(
-                f"Do not invent numbers, prices, or discounts in '{field_name}' that were not in the user's input."
-            )
-
-    for item in cfg.texts:
-        if not item.text:
-            continue
-        out_nums, out_syms = _extract_numeric_and_currency_tokens(item.text)
-        if (out_nums - input_nums) or (out_syms - input_syms):
-            raise ValueError(
-                f"Do not invent numbers, prices, or discounts in '{item.zone}' that were not in the user's input."
-            )
+    """Ensure NO output slot or caption invents digits, %, currency, claims, or ungrounded names."""
+    validate_grounded_copy(cfg, captions, allowed_source_text, strict_claims_and_names=True)
 
 
 def validate_generated_copy(
@@ -505,10 +499,14 @@ def _cache_key(
     brand: BrandProfile,
     photo_insight: str = "",
     recent_recipes: list[dict] | None = None,
+    *,
+    text_amount: str = "normal",
+    facts_version: int = 1,
+    history_hash: str = "",
 ) -> str:
     raw = json.dumps(
         {
-            "schema_version": 3,
+            "schema_version": 4,
             "shop_id": str(shop_id),
             "template": template_slug,
             "description": description.strip(),
@@ -517,6 +515,9 @@ def _cache_key(
             "tagline": brand.tagline,
             "photo_insight": photo_insight,
             "recent_recipes": recent_recipes or [],
+            "text_amount": text_amount,
+            "facts_version": facts_version,
+            "history_hash": history_hash,
         },
         sort_keys=True,
     )
@@ -534,6 +535,10 @@ def generate_layout_and_captions(
     language: LanguageCode,
     photo_profile: PhotoProfile | dict | None = None,
     recent_recipes: list[dict] | None = None,
+    *,
+    confirmed_facts: list[str] | None = None,
+    history_summary: dict | None = None,
+    text_amount: str = "normal",
 ) -> tuple[GenerateLLMOutput, bool, str | None]:
     """Generate RenderConfig + 2 captions with caching, 1 validation retry, and fallback.
 
@@ -546,7 +551,20 @@ def generate_layout_and_captions(
         default_slug = next(iter(valid_slugs))
 
     insight_summary = format_photo_insight_summary(photo_profile)
-    ck = _cache_key(shop.id, default_slug, description, language, brand, insight_summary, recent_recipes)
+    hist_hash = str((history_summary or {}).get("summary_hash", ""))
+    facts_ver = int((history_summary or {}).get("facts_version", 1))
+    ck = _cache_key(
+        shop.id,
+        default_slug,
+        description,
+        language,
+        brand,
+        insight_summary,
+        recent_recipes,
+        text_amount=text_amount,
+        facts_version=facts_ver,
+        history_hash=hist_hash,
+    )
     if ck in _GENERATE_CACHE:
         cached_out = GenerateLLMOutput.model_validate(_GENERATE_CACHE[ck])
         db.add(
@@ -587,8 +605,16 @@ def generate_layout_and_captions(
         "preferred_template": default_slug,
         "templates": tpl_summaries,
         "language": language,
+        "text_amount": text_amount,
+        "today_date": datetime.now(timezone.utc).strftime("%d %b %Y"),
         "request": description.strip(),
     }
+    if confirmed_facts:
+        user_payload["confirmed_facts"] = confirmed_facts[:8]
+    if history_summary:
+        user_payload["history"] = {
+            k: v for k, v in history_summary.items() if k not in ("summary_hash", "facts_version")
+        }
     if insight_summary:
         user_payload["photo_insight"] = insight_summary
     if recent_recipes:
@@ -605,7 +631,14 @@ def generate_layout_and_captions(
     last_error: str | None = None
     prompt_to_send = user_prompt
 
-    allowed_source = f"{description} {brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
+    facts_joined = " ".join(confirmed_facts or [])
+    hist_joined = " ".join(str(x) for x in ((history_summary or {}).get("recent_topics") or []) + ((history_summary or {}).get("recent_products") or []))
+    today_str = datetime.now(timezone.utc).strftime("%d %b %Y %A %B")
+    allowed_source = (
+        f"{description} {facts_joined} {hist_joined} {today_str} "
+        f"{shop.name or ''} {brand.city or shop.city or ''} {brand.what_we_sell or shop.what_we_sell or ''} "
+        f"{brand.phone or shop.phone or ''} {brand.address or shop.address or ''} {brand.tagline or ''}"
+    )
     for attempt in range(2):
         try:
             res = provider.complete_json(
@@ -626,6 +659,9 @@ def generate_layout_and_captions(
             )
             seed_val = abs(hash((str(shop.id), description[:32], len(recent_recipes or [])))) % 100_000
             parsed = _parse_llm_generation_json(res.content, default_slug, seed=seed_val)
+            parsed.config.text_amount = text_amount  # type: ignore[assignment]
+            if history_summary and not parsed.config.narrative_angle:
+                parsed.config.narrative_angle = history_summary.get("suggested_angle")
             validate_generated_copy(parsed, description, allowed_source_text=allowed_source)
             if parsed.config.recipe is not None:
                 prof_obj = (

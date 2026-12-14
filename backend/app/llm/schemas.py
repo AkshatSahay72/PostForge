@@ -37,6 +37,14 @@ class ArtDirectorLLMOutput(BaseModel):
     cta: str | None = None
     language: LanguageCode = "en"
     captions: list[str] = Field(default_factory=list, max_length=2)
+    hook: str | None = None
+    story_line: str | None = None
+    detail_chips: list[str] = Field(default_factory=list, max_length=3)
+    closing: str | None = None
+    signoff: str | None = None
+    story_caption: str | None = None
+    narrative_angle: str | None = None
+    suggested_facts: list[str] = Field(default_factory=list, max_length=3)
 
 
 class GenerateLLMOutput(BaseModel):
@@ -46,6 +54,7 @@ class GenerateLLMOutput(BaseModel):
 
     config: RenderConfig
     captions: list[str] = Field(default_factory=list, max_length=2)
+    suggested_facts: list[str] = Field(default_factory=list)
 
 
 class PhotoPatch(BaseModel):
@@ -94,4 +103,6 @@ AdjustAction = Literal[
     "different_look",
     "set_recipe",
     "set_style_level",
+    "set_text_amount",
+    "set_slots",
 ]

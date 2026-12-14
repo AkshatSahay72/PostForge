@@ -225,6 +225,7 @@ class PostCreateRequest(BaseModel):
     ] | None = None
     style_level: Literal["plain", "simple", "designed"] | None = None
     show_date_stamp: bool = False
+    text_amount: Literal["minimal", "normal", "story"] | None = None
 
 
 class PostReviseRequest(BaseModel):
@@ -244,12 +245,16 @@ class PostAdjustRequest(BaseModel):
         "different_look",
         "set_recipe",
         "set_style_level",
+        "set_text_amount",
+        "set_slots",
     ]
     template_id: str | None = None
     language: Literal["en", "hi", "pa", "hinglish"] | None = None
     recipe: dict | None = None
     style_level: Literal["plain", "simple", "designed"] | None = None
     show_date_stamp: bool | None = None
+    text_amount: Literal["minimal", "normal", "story"] | None = None
+    slots: dict | None = None
 
 
 class PostVersionResponse(BaseModel):
@@ -286,6 +291,7 @@ class PostResponse(BaseModel):
     warnings: list[dict]
     variants: list[PostVariantPreview] = Field(default_factory=list)
     used_fallback: bool = False
+    suggested_facts: list[ShopFactResponse] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
