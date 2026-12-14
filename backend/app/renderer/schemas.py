@@ -27,6 +27,27 @@ MomentType = Literal[
     "custom",
 ]
 StyleLevel = Literal["plain", "simple", "designed"]
+TextAmount = Literal["minimal", "normal", "story"]
+NarrativeAngle = Literal[
+    "gratitude",
+    "behind_the_scenes",
+    "local_pride",
+    "tip",
+    "customer_first",
+]
+
+SCENARIO_SLOT_SETS: dict[str, tuple[str, ...]] = {
+    "bought_today": ("hook", "story_line", "detail_chips", "closing"),
+    "fresh_stock": ("hook", "story_line", "detail_chips", "closing"),
+    "behind_the_scenes": ("hook", "story_line", "closing", "signoff"),
+    "thank_you": ("hook", "story_line", "closing", "signoff"),
+    "shop_update": ("hook", "story_line", "detail_chips", "closing"),
+    "working_on": ("hook", "story_line", "closing", "signoff"),
+    "festival": ("hook", "story_line", "closing", "signoff"),
+    "offer": ("hook", "story_line", "detail_chips", "closing"),
+    "announcement": ("hook", "story_line", "detail_chips", "closing"),
+    "custom": ("hook", "story_line", "closing"),
+}
 
 LayoutFamily = Literal[
     "full_bleed_bottom",
@@ -161,6 +182,77 @@ class RenderConfig(BaseModel):
     moment_type: MomentType | None = None
     style_level: StyleLevel = "designed"
     show_date_stamp: bool = False
+    # v4 context-aware multi-slot text fields (additive)
+    hook: str | None = None
+    story_line: str | None = None
+    detail_chips: list[str] = Field(default_factory=list)
+    closing: str | None = None
+    signoff: str | None = None
+    text_amount: TextAmount = "normal"
+    story_caption: str | None = None
+    narrative_angle: str | None = None
+
+    @field_validator("hook")
+    @classmethod
+    def check_hook_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if len(cleaned.split()) > 6:
+            raise ValueError("hook must be at most 6 words")
+        return cleaned
+
+    @field_validator("story_line")
+    @classmethod
+    def check_story_line_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if len(cleaned.split()) > 14:
+            raise ValueError("story_line must be at most 14 words")
+        return cleaned
+
+    @field_validator("closing")
+    @classmethod
+    def check_closing_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if len(cleaned.split()) > 10:
+            raise ValueError("closing must be at most 10 words")
+        return cleaned
+
+    @field_validator("signoff")
+    @classmethod
+    def check_signoff_words(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if len(cleaned.split()) > 6:
+            raise ValueError("signoff must be at most 6 words")
+        return cleaned
+
+    @field_validator("detail_chips")
+    @classmethod
+    def check_detail_chips(cls, value: list[str]) -> list[str]:
+        cleaned_list: list[str] = []
+        for item in value[:3]:
+            c = " ".join(str(item).strip().split())
+            if not c:
+                continue
+            words = c.split()
+            if len(words) > 3:
+                c = " ".join(words[:3])
+            cleaned_list.append(c)
+        return cleaned_list
 
     @field_validator("headline")
     @classmethod

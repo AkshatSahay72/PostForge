@@ -465,6 +465,61 @@ def _scrim_alpha_for_profile(overlay: str, profile: PhotoProfile | None) -> int:
     return base
 
 
+def _apply_text_amount_to_config(config: RenderConfig) -> RenderConfig:
+    """Resolve multi-slot text fields (hook, story_line, detail_chips, closing, signoff)
+    onto headline/subline/cta/texts according to config.text_amount."""
+    hook = (getattr(config, "hook", None) or config.headline or "").strip()
+    story_line = (getattr(config, "story_line", None) or config.subline or "").strip()
+    closing = (getattr(config, "closing", None) or config.cta or "").strip()
+    chips = list(getattr(config, "detail_chips", None) or [])
+    amount = getattr(config, "text_amount", "normal") or "normal"
+
+    # Keep backward compatibility for old v1/v2/v3 configs with no multi-slot fields
+    has_slots = any([
+        getattr(config, "hook", None),
+        getattr(config, "story_line", None),
+        getattr(config, "closing", None),
+        chips,
+    ])
+    if not has_slots and amount == "normal":
+        return config
+
+    if amount == "minimal":
+        return config.model_copy(
+            update={
+                "headline": hook or config.headline,
+                "subline": None,
+                "cta": None,
+                "texts": [t for t in config.texts if t.zone in ("headline", "headline_top", "footer")],
+            }
+        )
+
+    if amount == "normal":
+        # Keep on-image copy <= ~25 words total
+        sub_words = story_line.split()[:10]
+        sub_txt = " ".join(sub_words) if sub_words else None
+        return config.model_copy(
+            update={
+                "headline": hook or config.headline,
+                "subline": sub_txt,
+                "cta": closing or config.cta,
+            }
+        )
+
+    # amount == "story": include story_line (truncated to subline validator max 10w if needed, or full in simple/note card)
+    sub_parts = [story_line] if story_line else []
+    if chips and not story_line:
+        sub_parts.append(" • ".join(chips[:3]))
+    combined_sub = " ".join(" ".join(sub_parts).split()[:10]) or None
+    return config.model_copy(
+        update={
+            "headline": hook or config.headline,
+            "subline": combined_sub,
+            "cta": closing or config.cta,
+        }
+    )
+
+
 def _finalize_canvas_result(
     canvas: Image.Image,
     out_w: int,
@@ -726,8 +781,16 @@ def _render_simple_level(
     meta_parts: list[str] = []
     if brand.shop_name:
         meta_parts.append(brand.shop_name)
-    if sub_text and len(sub_text) <= 44:
-        meta_parts.append(sub_text)
+    amount = getattr(config, "text_amount", "normal") or "normal"
+    story_full = (getattr(config, "story_line", None) or sub_text or "").strip()
+    chips = list(getattr(config, "detail_chips", None) or [])
+    closing_txt = (getattr(config, "closing", None) or getattr(config, "signoff", None) or "").strip()
+    if amount != "minimal" and story_full:
+        meta_parts.append(story_full[:64] if amount == "story" else story_full[:44])
+    if amount == "story" and chips:
+        meta_parts.append(" · ".join(chips[:3]))
+    elif amount == "story" and closing_txt:
+        meta_parts.append(closing_txt[:40])
     if getattr(config, "show_date_stamp", False):
         from datetime import datetime
 
@@ -755,6 +818,7 @@ def render_layered(
     photo_profile: PhotoProfile | None = None,
 ) -> RenderResult:
     """Pure layered Pillow renderer with 2x internal supersampling + LANCZOS downsample."""
+    config = _apply_text_amount_to_config(config)
     out_w, out_h = _target_dimensions(quality, aspect)
     scale = 2
     canvas_w, canvas_h = out_w * scale, out_h * scale
