@@ -208,6 +208,7 @@ export interface PostItem {
   warnings: RenderWarning[];
   variants?: PostVariantPreview[];
   used_fallback: boolean;
+  suggested_facts?: ShopFactItem[];
   created_at: string;
   updated_at: string;
 }
@@ -443,6 +444,7 @@ export const api = {
     moment_type?: MomentType;
     style_level?: StyleLevel;
     show_date_stamp?: boolean;
+    text_amount?: TextAmount;
   }) => request<PostItem>("/posts", { method: "POST", body: JSON.stringify(payload) }),
   revisePost: (id: string, instruction: string) =>
     request<PostItem>(`/posts/${id}/revise`, {
@@ -458,6 +460,8 @@ export const api = {
       recipe?: Partial<RecipeConfig>;
       style_level?: StyleLevel;
       show_date_stamp?: boolean;
+      text_amount?: TextAmount;
+      slots?: Record<string, unknown>;
     },
     signal?: AbortSignal
   ) =>

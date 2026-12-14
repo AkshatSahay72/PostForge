@@ -84,6 +84,13 @@ export function PostEditorPage() {
   const [busy, setBusy] = useState(false);
   const [updatingPreview, setUpdatingPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestedFacts, setSuggestedFacts] = useState(navState?.initialPost?.suggested_facts ?? []);
+  const [slotDraft, setSlotDraft] = useState<{ hook: string; story_line: string; closing: string }>({
+    hook: String(navState?.initialPost?.config_json?.hook || navState?.initialPost?.config_json?.headline || ""),
+    story_line: String(navState?.initialPost?.config_json?.story_line || navState?.initialPost?.config_json?.subline || ""),
+    closing: String(navState?.initialPost?.config_json?.closing || navState?.initialPost?.config_json?.cta || ""),
+  });
+  const initialSlotsRef = useRef(slotDraft);
 
   const abortRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<number | null>(null);
@@ -97,6 +104,7 @@ export function PostEditorPage() {
         api.listTemplates(),
       ]);
       setPost(p);
+      onSyncSlotsFromPost(p);
       if (p.variants && p.variants.length > 0) setVariants(p.variants);
       setVersions(vers);
       setTemplates(tpls);
@@ -345,6 +353,32 @@ export function PostEditorPage() {
   );
 
   const curStyleLevel = ((post?.config_json?.style_level as string) || "designed") as "plain" | "simple" | "designed";
+  const curTextAmount = ((post?.config_json?.text_amount as string) || "normal") as "minimal" | "normal" | "story";
+
+  const onSyncSlotsFromPost = (p: PostItem) => {
+    const next = {
+      hook: String(p.config_json?.hook || p.config_json?.headline || ""),
+      story_line: String(p.config_json?.story_line || p.config_json?.subline || ""),
+      closing: String(p.config_json?.closing || p.config_json?.cta || ""),
+    };
+    setSlotDraft(next);
+    if (!initialSlotsRef.current.hook && next.hook) {
+      initialSlotsRef.current = next;
+    }
+  };
+
+  const onApplySlotEdit = (field?: "hook" | "story_line" | "closing") => {
+    const payload = field
+      ? { [field]: slotDraft[field] }
+      : { hook: slotDraft.hook, story_line: slotDraft.story_line, closing: slotDraft.closing };
+    scheduleAdjust("set_slots", { slots: payload } as unknown as Record<string, unknown>, true);
+  };
+
+  const onResetSlot = (field: "hook" | "story_line" | "closing") => {
+    const orig = initialSlotsRef.current[field];
+    setSlotDraft((prev) => ({ ...prev, [field]: orig }));
+    scheduleAdjust("set_slots", { slots: { [field]: orig } } as unknown as Record<string, unknown>, true);
+  };
 
   const renderDesignPanel = () => (
     <div>
@@ -363,6 +397,52 @@ export function PostEditorPage() {
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="field" style={{ marginBottom: "0.85rem" }}>
+        <label>Text Amount</label>
+        <div style={{ display: "flex", gap: "0.4rem" }}>
+          {(["minimal", "normal", "story"] as const).map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              className={`btn btn-sm ${curTextAmount === amt ? "btn-primary" : ""}`}
+              style={{ flex: 1, textTransform: "capitalize" }}
+              onClick={() => scheduleAdjust("set_text_amount", { text_amount: amt } as unknown as Record<string, unknown>, true)}
+            >
+              {amt}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: "0.85rem", padding: "0.75rem" }}>
+        <div style={{ fontWeight: 700, fontSize: "0.88rem", marginBottom: "0.5rem" }}>
+          Edit Text Slots (Free, instant)
+        </div>
+        {(["hook", "story_line", "closing"] as const).map((slotKey) => (
+          <div key={slotKey} className="field" style={{ marginBottom: "0.55rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <label htmlFor={`slot-${slotKey}`} style={{ fontSize: "0.8rem", textTransform: "capitalize" }}>
+                {slotKey.replace("_", " ")}
+              </label>
+              <button type="button" className="btn btn-sm" style={{ minHeight: 32, padding: "0.15rem 0.5rem", fontSize: "0.75rem" }} onClick={() => onResetSlot(slotKey)}>
+                Reset to suggestion
+              </button>
+            </div>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              <input
+                id={`slot-${slotKey}`}
+                className="input"
+                value={slotDraft[slotKey]}
+                onChange={(e) => setSlotDraft((prev) => ({ ...prev, [slotKey]: e.target.value }))}
+              />
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => onApplySlotEdit(slotKey)}>
+                Apply
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
 
       <div className="chip-row" style={{ marginBottom: "0.85rem" }}>
@@ -629,6 +709,36 @@ export function PostEditorPage() {
       </div>
 
       {error && <div className="error-box">{error}</div>}
+      {suggestedFacts.length > 0 && (
+        <div className="card" style={{ borderColor: "var(--primary)", background: "var(--primary-soft)", marginBottom: "0.75rem" }}>
+          <div style={{ fontWeight: 700, marginBottom: "0.35rem" }}>Save this about your shop?</div>
+          {suggestedFacts.map((fact) => (
+            <div key={fact.id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", padding: "0.3rem 0" }}>
+              <span style={{ flex: 1, minWidth: 180, fontSize: "0.9rem" }}>{fact.text}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={async () => {
+                  await api.updateFact(fact.id, { status: "confirmed" });
+                  setSuggestedFacts((prev) => prev.filter((f) => f.id !== fact.id));
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  await api.updateFact(fact.id, { status: "rejected" });
+                  setSuggestedFacts((prev) => prev.filter((f) => f.id !== fact.id));
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {lastUndoVersion !== null && (
         <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
           <span>AI fix applied.</span>

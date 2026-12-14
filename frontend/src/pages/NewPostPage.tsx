@@ -1,6 +1,6 @@
 import React, { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, LanguageCode, MomentType, PhotoItem, PostIntent, StyleLevel, TemplateItem } from "../api";
+import { api, LanguageCode, MomentType, PhotoItem, PostIntent, StyleLevel, TemplateItem, TextAmount } from "../api";
 import { runBrowserPhotoInsight } from "../services/browserInsight";
 import { compressImageFile } from "../utils/imageCompress";
 
@@ -46,6 +46,7 @@ export function NewPostPage() {
     (searchParams.get("style_level") as StyleLevel) ||
       (searchParams.get("intent") === "moment" ? "plain" : "designed")
   );
+  const [textAmount, setTextAmount] = useState<TextAmount>("normal");
   const [showDateStamp, setShowDateStamp] = useState(false);
   const [genStep, setGenStep] = useState<GenStep | null>(null);
   const [tipIdx, setTipIdx] = useState(0);
@@ -62,9 +63,10 @@ export function NewPostPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const [ph, tpl] = await Promise.all([api.listPhotos(), api.listTemplates()]);
+        const [ph, tpl, shop] = await Promise.all([api.listPhotos(), api.listTemplates(), api.getShop().catch(() => null)]);
         setPhotos(ph);
         setTemplates(tpl);
+        if (shop?.last_text_amount) setTextAmount(shop.last_text_amount);
         // Empty initial uploader: do not auto-select previous photo
         if (!searchParams.get("template") && tpl[0]) setSelectedTemplate(tpl[0].slug);
       } catch (e) {
@@ -187,6 +189,7 @@ export function NewPostPage() {
         moment_type: intent === "moment" ? momentType : undefined,
         style_level: styleLevel,
         show_date_stamp: showDateStamp,
+        text_amount: textAmount,
       });
       setGenStep("final_touches");
       navigate(`/posts/${post.id}`, { state: { initialPost: post } });
@@ -417,6 +420,23 @@ export function NewPostPage() {
                   onClick={() => setStyleLevel(lvl)}
                 >
                   {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Text Amount</label>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              {(["minimal", "normal", "story"] as TextAmount[]).map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  className={`btn btn-sm ${textAmount === amt ? "btn-primary" : ""}`}
+                  style={{ flex: 1, textTransform: "capitalize" }}
+                  onClick={() => setTextAmount(amt)}
+                >
+                  {amt}
                 </button>
               ))}
             </div>
