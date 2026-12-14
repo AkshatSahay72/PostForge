@@ -188,9 +188,12 @@ class PostAdjustRequest(BaseModel):
         "toggle_overlay",
         "change_language",
         "cycle_color_scheme",
+        "different_look",
+        "set_recipe",
     ]
     template_id: str | None = None
     language: Literal["en", "hi", "pa", "hinglish"] | None = None
+    recipe: dict | None = None
 
 
 class PostVersionResponse(BaseModel):
@@ -207,6 +210,7 @@ class PostVariantPreview(BaseModel):
     template_id: str
     template_name: str
     preview_url: str
+    recipe: dict | None = None
 
 
 class PostResponse(BaseModel):

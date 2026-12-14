@@ -591,3 +591,96 @@ def build_template_from_recipe(
         background_role="primary",
         zones=zones,
     )
+
+
+def build_3_distinct_recipes(
+    base_recipe: RecipeSpec,
+    profile: PhotoProfile | None = None,
+    recent_recipes: list[dict] | None = None,
+) -> list[RecipeSpec]:
+    """Return 3 recipes with 3 DIFFERENT layout_family and 3 DIFFERENT palette_strategy values."""
+    avoid_layouts = {str(r.get("layout_family", "")) for r in (recent_recipes or []) if isinstance(r, dict)}
+    avoid_palettes = {str(r.get("palette_strategy", "")) for r in (recent_recipes or []) if isinstance(r, dict)}
+
+    # Build candidate layout order scored by profile compatibility & anti-repetition
+    scored_layouts: list[tuple[float, LayoutFamily]] = []
+    for fam in ALL_LAYOUT_FAMILIES:
+        ok, _ = is_layout_compatible_with_profile(fam, profile)
+        if not ok:
+            continue
+        score = 1.0
+        if fam == base_recipe.layout_family:
+            score += 3.0
+        if fam in avoid_layouts:
+            score -= 2.0
+        if profile is not None:
+            if profile.orientation in LAYOUT_REQUIREMENTS[fam].preferred_orientations:
+                score += 1.5
+            if profile.orientation == "portrait" and fam in ("split_left", "split_right", "full_bleed_bottom"):
+                score += 1.0
+            if profile.orientation == "landscape" and fam in ("centered_hero", "minimal_editorial", "diagonal_split"):
+                score += 1.0
+        scored_layouts.append((score, fam))
+
+    scored_layouts.sort(key=lambda pair: -pair[0])
+    chosen_layouts = [fam for _, fam in scored_layouts[:3]]
+    for fam in ALL_LAYOUT_FAMILIES:
+        if len(chosen_layouts) >= 3:
+            break
+        if fam not in chosen_layouts:
+            chosen_layouts.append(fam)
+
+    palette_pool = [p for p in ALL_PALETTE_STRATEGIES if p != base_recipe.palette_strategy]
+    palette_pool.sort(key=lambda p: (1 if p in avoid_palettes else 0))
+    chosen_palettes = [base_recipe.palette_strategy] + [p for p in palette_pool if p != base_recipe.palette_strategy][:2]
+
+    bg_pool = [b for b in ALL_BACKGROUND_STYLES if b != base_recipe.background_style]
+    chosen_bgs = [base_recipe.background_style] + bg_pool[:2]
+
+    variants: list[RecipeSpec] = []
+    for idx in range(3):
+        fam = chosen_layouts[idx]
+        align: Alignment = "left" if fam in ("split_left", "split_right", "big_type_poster") else base_recipe.alignment
+        if idx == 0:
+            variants.append(
+                base_recipe.model_copy(
+                    update={
+                        "layout_family": fam,
+                        "palette_strategy": chosen_palettes[0],
+                        "background_style": chosen_bgs[0],
+                        "alignment": align,
+                    }
+                )
+            )
+        else:
+            variants.append(
+                RecipeSpec(
+                    layout_family=fam,
+                    palette_strategy=chosen_palettes[idx],
+                    background_style=chosen_bgs[idx],
+                    type_pairing=ALL_TYPE_PAIRINGS[(ALL_TYPE_PAIRINGS.index(base_recipe.type_pairing) + idx) % len(ALL_TYPE_PAIRINGS)],
+                    decoration_set=base_recipe.decoration_set if idx == 1 else [],
+                    alignment=align,
+                    seed=base_recipe.seed + idx * 17,
+                    decorations_enabled=base_recipe.decorations_enabled,
+                )
+            )
+    return variants
+
+
+def next_different_recipe(current: RecipeSpec) -> RecipeSpec:
+    """Return a fresh RecipeSpec (new seed, layout_family, palette_strategy, background_style)."""
+    cur_l_idx = ALL_LAYOUT_FAMILIES.index(current.layout_family)
+    cur_p_idx = ALL_PALETTE_STRATEGIES.index(current.palette_strategy)
+    cur_b_idx = ALL_BACKGROUND_STYLES.index(current.background_style)
+    next_fam = ALL_LAYOUT_FAMILIES[(cur_l_idx + 1) % len(ALL_LAYOUT_FAMILIES)]
+    next_pal = ALL_PALETTE_STRATEGIES[(cur_p_idx + 1) % len(ALL_PALETTE_STRATEGIES)]
+    next_bg = ALL_BACKGROUND_STYLES[(cur_b_idx + 1) % len(ALL_BACKGROUND_STYLES)]
+    return current.model_copy(
+        update={
+            "layout_family": next_fam,
+            "palette_strategy": next_pal,
+            "background_style": next_bg,
+            "seed": (current.seed + 31) % 2_147_483_647,
+        }
+    )

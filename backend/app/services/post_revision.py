@@ -8,7 +8,8 @@ from app.llm.base import LLMProvider, LLMProviderError, LLMRateLimitError
 from app.llm.schemas import AdjustAction, RenderPatch
 from app.models import LLMUsageLog, Shop, Template
 from app.renderer.layout import SIZE_ORDER
-from app.renderer.schemas import LanguageCode, RenderConfig
+from app.renderer.recipes import next_different_recipe
+from app.renderer.schemas import LanguageCode, RecipeSpec, RenderConfig
 from app.renderer.templates import TEMPLATE_ALIASES
 from app.services.post_generation import check_daily_quota, validate_copy_fields
 
@@ -148,6 +149,7 @@ def apply_quick_adjust(
     template_id: str | None = None,
     language: LanguageCode | None = None,
     valid_template_slugs: set[str] | None = None,
+    recipe_patch: dict | None = None,
 ) -> RenderConfig:
     """Deterministic no-LLM JSON edit for quick-adjust UI buttons."""
     data = current.model_dump()
@@ -198,5 +200,16 @@ def apply_quick_adjust(
         data["language"] = language
         for item in data["texts"]:
             item["language"] = language
+
+    elif action == "different_look":
+        cur_recipe = RecipeSpec.model_validate(data["recipe"]) if data.get("recipe") else RecipeSpec()
+        data["recipe"] = next_different_recipe(cur_recipe).model_dump()
+        data["schema_version"] = 3
+
+    elif action == "set_recipe" and recipe_patch:
+        cur_recipe = data.get("recipe") if isinstance(data.get("recipe"), dict) else RecipeSpec().model_dump()
+        merged = {**cur_recipe, **{k: v for k, v in recipe_patch.items() if v is not None}}
+        data["recipe"] = RecipeSpec.model_validate(merged).model_dump()
+        data["schema_version"] = 3
 
     return RenderConfig.model_validate(data)

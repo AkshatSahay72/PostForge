@@ -19,8 +19,9 @@ from app.api.v1.schemas import (
 from app.api.v1.templates import _ensure_starter_templates
 from app.core.database import get_db
 from app.llm.base import LLMProvider, LLMRateLimitError
-from app.models import Photo, Post, PostVersion, Shop, Template
+from app.models import Photo, Post, PostVersion, Shop, ShopRecipeHistory, Template
 from app.renderer.engine import render
+from app.renderer.recipes import build_3_distinct_recipes
 from app.renderer.schemas import AspectRatio, PhotoProfile, RenderConfig
 from app.renderer.templates import rank_template_slugs
 from app.services.post_generation import (
@@ -146,6 +147,26 @@ def create_post(
     )
     brand = _get_or_create_brand(db, shop_id)
 
+    history_repo = make_tenant_repo(db, ShopRecipeHistory, shop_id)
+    recent_rows = list(
+        db.execute(
+            history_repo._base_stmt()
+            .order_by(ShopRecipeHistory.created_at.desc())
+            .limit(5)
+        )
+        .scalars()
+        .all()
+    )
+    recent_recipes = [
+        {
+            "layout_family": r.layout_family,
+            "palette_strategy": r.palette_strategy,
+            "background_style": r.background_style,
+            "type_pairing": r.type_pairing,
+        }
+        for r in recent_rows
+    ]
+
     try:
         llm_out, used_fallback, _ = generate_layout_and_captions(
             db=db,
@@ -157,6 +178,7 @@ def create_post(
             description=payload.description,
             language=payload.language,
             photo_profile=photo.photo_profile,
+            recent_recipes=recent_recipes,
         )
     except QuotaExceededError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
@@ -171,6 +193,10 @@ def create_post(
     chosen_tpl = template_map.get(llm_out.config.template_id) or (ranked_templates[0] if ranked_templates else templates[0])
     llm_out.config.template_id = chosen_tpl.slug
 
+    if llm_out.config.recipe is not None:
+        variant_recipes = build_3_distinct_recipes(llm_out.config.recipe, photo_profile, recent_recipes)
+        llm_out.config = llm_out.config.model_copy(update={"recipe": variant_recipes[0], "schema_version": 3})
+
     render_key, warnings_json = _render_and_store_preview(
         storage=storage,
         shop_id=shop_id,
@@ -181,34 +207,63 @@ def create_post(
         config=llm_out.config,
     )
 
-    # Render the other 2 template variants from the SAME LLM response (zero extra LLM calls)
-    variants: list[PostVariantPreview] = [
-        PostVariantPreview(
-            template_id=chosen_tpl.slug,
-            template_name=chosen_tpl.name,
-            preview_url=storage.generate_presigned_url(render_key),
-        )
-    ]
-    for alt_tpl in ranked_templates:
-        if alt_tpl.slug == chosen_tpl.slug or len(variants) >= 3:
-            continue
-        alt_cfg = llm_out.config.model_copy(update={"template_id": alt_tpl.slug})
-        alt_key, _ = _render_and_store_preview(
-            storage=storage,
-            shop_id=shop_id,
-            shop=shop,
-            brand=brand,
-            template_model=alt_tpl,
-            photo_model=photo,
-            config=alt_cfg,
-        )
-        variants.append(
+    # Render 3 distinct variants from the SAME copy (zero extra LLM calls)
+    if llm_out.config.recipe is not None:
+        variants: list[PostVariantPreview] = [
             PostVariantPreview(
-                template_id=alt_tpl.slug,
-                template_name=alt_tpl.name,
-                preview_url=storage.generate_presigned_url(alt_key),
+                template_id=chosen_tpl.slug,
+                template_name=variant_recipes[0].layout_family.replace("_", " ").title(),
+                preview_url=storage.generate_presigned_url(render_key),
+                recipe=variant_recipes[0].model_dump(),
             )
-        )
+        ]
+        for vr in variant_recipes[1:]:
+            alt_cfg = llm_out.config.model_copy(update={"recipe": vr, "schema_version": 3})
+            alt_key, _ = _render_and_store_preview(
+                storage=storage,
+                shop_id=shop_id,
+                shop=shop,
+                brand=brand,
+                template_model=chosen_tpl,
+                photo_model=photo,
+                config=alt_cfg,
+            )
+            variants.append(
+                PostVariantPreview(
+                    template_id=chosen_tpl.slug,
+                    template_name=vr.layout_family.replace("_", " ").title(),
+                    preview_url=storage.generate_presigned_url(alt_key),
+                    recipe=vr.model_dump(),
+                )
+            )
+    else:
+        variants = [
+            PostVariantPreview(
+                template_id=chosen_tpl.slug,
+                template_name=chosen_tpl.name,
+                preview_url=storage.generate_presigned_url(render_key),
+            )
+        ]
+        for alt_tpl in ranked_templates:
+            if alt_tpl.slug == chosen_tpl.slug or len(variants) >= 3:
+                continue
+            alt_cfg = llm_out.config.model_copy(update={"template_id": alt_tpl.slug})
+            alt_key, _ = _render_and_store_preview(
+                storage=storage,
+                shop_id=shop_id,
+                shop=shop,
+                brand=brand,
+                template_model=alt_tpl,
+                photo_model=photo,
+                config=alt_cfg,
+            )
+            variants.append(
+                PostVariantPreview(
+                    template_id=alt_tpl.slug,
+                    template_name=alt_tpl.name,
+                    preview_url=storage.generate_presigned_url(alt_key),
+                )
+            )
 
     post = Post(
         shop_id=shop_id,
@@ -233,6 +288,18 @@ def create_post(
         warnings=warnings_json,
     )
     db.add(version)
+    if llm_out.config.recipe is not None:
+        db.add(
+            ShopRecipeHistory(
+                shop_id=shop_id,
+                post_id=post.id,
+                layout_family=llm_out.config.recipe.layout_family,
+                palette_strategy=llm_out.config.recipe.palette_strategy,
+                background_style=llm_out.config.recipe.background_style,
+                type_pairing=llm_out.config.recipe.type_pairing,
+                seed=llm_out.config.recipe.seed,
+            )
+        )
     db.commit()
     db.refresh(post)
     db.refresh(version)
@@ -504,6 +571,7 @@ def adjust_post(
         template_id=payload.template_id,
         language=payload.language,
         valid_template_slugs=valid_slugs,
+        recipe_patch=payload.recipe,
     )
     new_ver = _save_new_version(
         db,

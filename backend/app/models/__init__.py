@@ -2,6 +2,7 @@ from app.models.base import Base
 from app.models.brand import BrandProfile
 from app.models.photo import Photo
 from app.models.post import Post, PostVersion
+from app.models.recipe_history import ShopRecipeHistory
 from app.models.presence import (
     IGConnection,
     IGSnapshot,
@@ -27,6 +28,7 @@ __all__ = [
     "PostVersion",
     "PresenceReport",
     "Shop",
+    "ShopRecipeHistory",
     "Template",
     "User",
     "WeeklyPlan",

@@ -91,4 +91,6 @@ AdjustAction = Literal[
     "toggle_overlay",
     "change_language",
     "cycle_color_scheme",
+    "different_look",
+    "set_recipe",
 ]
