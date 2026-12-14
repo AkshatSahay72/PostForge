@@ -54,6 +54,8 @@ export function BrandPage() {
         secondary_color: brand.secondary_color,
         accent_color: brand.accent_color,
         font_choice: brand.font_choice,
+        business_type: brand.business_type,
+        tone: brand.tone,
         phone: brand.phone,
         address: brand.address,
         tagline: brand.tagline,
@@ -133,6 +135,32 @@ export function BrandPage() {
               value={brand.phone}
               onChange={(e) => setBrand({ ...brand, phone: e.target.value })}
             />
+          </div>
+        </div>
+
+        <div className="grid-2">
+          <div className="field">
+            <label>Shop Category / Business Type</label>
+            <input
+              className="input"
+              value={brand.business_type}
+              onChange={(e) => setBrand({ ...brand, business_type: e.target.value })}
+              placeholder="e.g. Bakery, Boutique, Electronics, Cafe, Hardware"
+            />
+          </div>
+          <div className="field">
+            <label>Brand Tone</label>
+            <select
+              className="select"
+              value={brand.tone}
+              onChange={(e) => setBrand({ ...brand, tone: e.target.value })}
+            >
+              <option value="friendly">Friendly &amp; Welcoming</option>
+              <option value="trustworthy">Trustworthy &amp; Clear</option>
+              <option value="bold">Bold &amp; Promotional</option>
+              <option value="festive">Festive &amp; Celebratory</option>
+              <option value="premium">Premium &amp; Minimal</option>
+            </select>
           </div>
         </div>
 

@@ -107,7 +107,7 @@ export function NewPostPage() {
               className="textarea"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Fresh UltraTech Cement stock arrived today, bulk & retail delivery in Khanna"
+              placeholder="e.g. Fresh stock arrived today! 20% off this weekend — visit our store or call to order."
               required
             />
           </div>

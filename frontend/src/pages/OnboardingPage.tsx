@@ -5,6 +5,8 @@ import { api, BrandProfile, LanguageCode } from "../api";
 export function OnboardingPage() {
   const navigate = useNavigate();
   const [shopName, setShopName] = useState("");
+  const [businessType, setBusinessType] = useState("retail");
+  const [tone, setTone] = useState("friendly");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [tagline, setTagline] = useState("");
@@ -18,6 +20,8 @@ export function OnboardingPage() {
       try {
         const [s, b] = await Promise.all([api.getShop(), api.getBrand()]);
         setShopName(s.name);
+        setBusinessType(b.business_type || s.business_type || "retail");
+        setTone(b.tone || s.tone || "friendly");
         setPhone(b.phone || s.phone);
         setAddress(b.address || s.address);
         setTagline(b.tagline || s.tagline);
@@ -69,9 +73,19 @@ export function OnboardingPage() {
     e.preventDefault();
     setErr(null);
     try {
-      await api.updateShop({ name: shopName, phone, address, tagline, languages });
+      await api.updateShop({
+        name: shopName,
+        business_type: businessType,
+        tone,
+        phone,
+        address,
+        tagline,
+        languages,
+      });
       if (brand) {
         await api.updateBrand({
+          business_type: businessType,
+          tone,
           phone,
           address,
           tagline,
@@ -97,6 +111,27 @@ export function OnboardingPage() {
         <div className="field">
           <label>Shop Name</label>
           <input className="input" value={shopName} onChange={(e) => setShopName(e.target.value)} required />
+        </div>
+        <div className="grid-2">
+          <div className="field">
+            <label>Shop Category / Business Type</label>
+            <input
+              className="input"
+              value={businessType}
+              onChange={(e) => setBusinessType(e.target.value)}
+              placeholder="e.g. Bakery, Clothing, Electronics, Grocery, Salon"
+            />
+          </div>
+          <div className="field">
+            <label>Brand Tone</label>
+            <select className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
+              <option value="friendly">Friendly &amp; Welcoming</option>
+              <option value="trustworthy">Trustworthy &amp; Clear</option>
+              <option value="bold">Bold &amp; Promotional</option>
+              <option value="festive">Festive &amp; Celebratory</option>
+              <option value="premium">Premium &amp; Minimal</option>
+            </select>
+          </div>
         </div>
         <div className="grid-2">
           <div className="field">
