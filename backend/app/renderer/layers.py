@@ -526,6 +526,8 @@ def render_layered(
             photo_profile=photo_profile,
         )
         focus_rect = compute_focus_rect(photo_rect, effective_focus.x, effective_focus.y)
+        if not is_full_bleed:
+            occupied_rects.append(("photo_main", photo_rect))
 
         # Layer 3: Gradient Scrim (ensures text sits directly on photo/background without flat boxes)
         if config.style.overlay != "none":
@@ -559,6 +561,7 @@ def render_layered(
             deco_layer, palette["secondary"], y_ratio=0.568, thickness_ratio=0.016, skew_ratio=0.006, opacity=215
         )
         band_rect = Rect(bx1, by1, bx2, by2)
+        occupied_rects.append(("band", band_rect))
     if "footer" in template.zones:
         fz = template.zones["footer"]
         f_rect = zone_to_rect(fz.x, fz.y, fz.width, fz.height, canvas_w, canvas_h, enforce_safe_margin=False)
@@ -914,7 +917,7 @@ def render_layered(
             logo_z.height,
             canvas_w,
             canvas_h,
-            enforce_safe_margin=True,
+            enforce_safe_margin=False,
         )
         if logo_bytes:
             if logo_z.overlaps_photo:
@@ -943,17 +946,11 @@ def render_layered(
                 oy = logo_rect.y1 + (logo_rect.height - contained.height) // 2
                 canvas.paste(contained, (ox, oy), contained)
         elif brand.shop_name:
-            # Styled text mark when shop has not uploaded a logo
+            # Clean typographic shop mark in top-bar zone (no vertical orange bar)
             mark_w = max(logo_rect.width, int(round(canvas_w * 0.44)))
             mark_rect = Rect(logo_rect.x1, logo_rect.y1, min(int(round(canvas_w * 0.56)), logo_rect.x1 + mark_w), logo_rect.y2)
             mark_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             m_draw = ImageDraw.Draw(mark_layer)
-            bar_w = max(6, canvas_w // 180)
-            m_draw.rounded_rectangle(
-                [(mark_rect.x1, mark_rect.y1 + 8), (mark_rect.x1 + bar_w, mark_rect.y2 - 8)],
-                radius=bar_w // 2,
-                fill=(*hex_to_rgb(palette["secondary"]), 255),
-            )
             mark_fit = fit_text_in_box(
                 m_draw,
                 brand.shop_name.upper(),
@@ -961,16 +958,16 @@ def render_layered(
                 brand.font_choice,
                 "medium",
                 canvas_w,
-                max(40, mark_rect.width - bar_w - 18),
-                max(20, mark_rect.height - 12),
+                max(40, mark_rect.width - 8),
+                max(20, mark_rect.height - 8),
                 is_display=True,
             )
             m_bg = _sample_region_rgb(canvas, mark_rect)
             m_fg, _, _ = ensure_wcag_aa(palette["on_primary"], m_bg, palette, large_text=False)
-            my = mark_rect.y1 + max(4, (mark_rect.height - mark_fit.text_height) // 2)
+            my = mark_rect.y1 + max(2, (mark_rect.height - mark_fit.text_height) // 2)
             for mline in mark_fit.lines[:1]:
                 m_draw.text(
-                    (mark_rect.x1 + bar_w + 14, my),
+                    (mark_rect.x1, my),
                     mline,
                     font=mark_fit.font,
                     fill=(*hex_to_rgb(m_fg), 255),
