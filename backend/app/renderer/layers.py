@@ -4,6 +4,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from app.renderer.colors import (
     RGB,
+    build_photo_driven_palette,
     compute_on_color,
     contrast_ratio,
     ensure_wcag_aa,
@@ -475,11 +476,21 @@ def render_layered(
         hl_font, _ = TYPE_PAIRING_FONTS.get(recipe.type_pairing, (brand.font_choice, "NotoSans"))
         brand = brand.model_copy(update={"font_choice": hl_font})
 
-    palette = _blend_palette_with_profile(
-        resolve_palette(brand, config.style.color_scheme),
-        photo_profile,
-        config.style.color_scheme,
-    )
+    if recipe is not None:
+        palette = build_photo_driven_palette(
+            brand=brand,
+            strategy=recipe.palette_strategy,
+            photo_profile=photo_profile,
+            photo_bytes=photo_bytes,
+            color_scheme=config.style.color_scheme,
+            has_logo=bool(logo_bytes),
+        )
+    else:
+        palette = _blend_palette_with_profile(
+            resolve_palette(brand, config.style.color_scheme),
+            photo_profile,
+            config.style.color_scheme,
+        )
     warnings: list[RenderWarning] = []
 
     # Layer 1: Background
