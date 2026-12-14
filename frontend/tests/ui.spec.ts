@@ -18,6 +18,8 @@ const VIEWPORTS = [
   { name: "390", width: 390, height: 844 },
   { name: "412", width: 412, height: 915 },
   { name: "768", width: 768, height: 1024 },
+  { name: "1024", width: 1024, height: 768 },
+  { name: "1440", width: 1440, height: 900 },
 ];
 
 const LANG_SAMPLES: Record<string, { headline: string; subline: string; shop: string }> = {
@@ -211,8 +213,8 @@ async function assertLayoutAndA11y(page: Page, label: string, runAxe = true) {
     const flowEls: { el: string; r: DOMRect }[] = [];
     for (const el of interactive) {
       const r = el.getBoundingClientRect();
-      const insideNavOrStrip = Boolean(el.closest(".nav-links, .variant-strip"));
-      const insideFixedBar = Boolean(el.closest(".sticky-bottom-bar, .nav-links"));
+      const insideNavOrStrip = Boolean(el.closest(".bottom-nav, .variant-strip, .editor-tool-chips"));
+      const insideFixedBar = Boolean(el.closest(".sticky-bottom-bar, .bottom-nav"));
       const desc = `${el.tagName.toLowerCase()}(${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 20)})`;
 
       if (r.height < 43.5 || r.width < 43.5) {
@@ -225,7 +227,7 @@ async function assertLayoutAndA11y(page: Page, label: string, runAxe = true) {
         issues.push(`Button text clipped ${desc}: scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth}`);
       }
       if (insideFixedBar) {
-        if (!el.closest(".nav-links")) fixedEls.push({ el: desc, r });
+        if (!el.closest(".bottom-nav")) fixedEls.push({ el: desc, r });
       } else if (!insideNavOrStrip) {
         flowEls.push({ el: desc, r });
       }
@@ -246,7 +248,7 @@ async function assertLayoutAndA11y(page: Page, label: string, runAxe = true) {
 
     // Verify matching bottom padding: when scrolled to bottom, last flow element clears fixed bottom bar
     const fixedBar = document.querySelector<HTMLElement>(".sticky-bottom-bar") ||
-      (window.innerWidth < 720 ? document.querySelector<HTMLElement>(".nav-links") : null);
+      (window.innerWidth < 1024 ? document.querySelector<HTMLElement>(".bottom-nav") : null);
     if (fixedBar && flowEls.length > 0 && !document.querySelector(".bottom-sheet")) {
       window.scrollTo(0, document.body.scrollHeight);
       const barTop = fixedBar.getBoundingClientRect().top;
@@ -290,33 +292,56 @@ test("mobile viewports (320-768), light & dark themes, languages & 200% zoom", a
         ["new", "/new"],
         ["editor", "/posts/post-1"],
         ["growth", "/growth"],
-        ["photos", "/photos"],
-        ["templates", "/templates"],
+        ["library", "/library"],
         ["brand", "/brand"],
         ["onboarding", "/onboarding"],
       ] as const) {
-        await page.goto(routePath, { waitUntil: "networkidle" });
+        await page.goto(routePath, { waitUntil: "domcontentloaded" });
+        await page.waitForSelector("main");
         const appliedTheme = await page.evaluate(() => document.documentElement.dataset.theme);
         expect(appliedTheme).toBe(theme);
 
-        // Save key contact-sheet screenshots at 320 and 390
-        if (vp.width === 320 || vp.width === 390) {
+        // Save key contact-sheet screenshots at 320, 390, and 1440
+        if (vp.width === 320 || vp.width === 390 || vp.width === 1440) {
           await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${slug}_${vp.name}_${theme}.png`) });
         }
 
-        await assertLayoutAndA11y(page, `${slug}@${vp.name}-${theme}`, vp.width === 320 || vp.width === 768);
+        await assertLayoutAndA11y(page, `${slug}@${vp.name}-${theme}`, vp.width === 320 || vp.width === 1440);
 
-        // Test all 4 bottom sheets on PostEditorPage at 320px
+        // Verify sticky preview stays visible when scrolling on Editor
+        if (slug === "editor") {
+          await page.evaluate(() => window.scrollTo(0, 300));
+          const previewRect = await page.locator(".editor-preview-sticky .preview-img").boundingBox();
+          expect(previewRect).not.toBeNull();
+          expect(previewRect!.y).toBeGreaterThanOrEqual(0);
+          await page.evaluate(() => window.scrollTo(0, 0));
+        }
+
+        // Test all bottom sheets on PostEditorPage at 320px + Fix guard rails
         if (slug === "editor" && vp.width === 320) {
-          for (const btnLabel of ["Adjust Design", "Describe Fix", "Captions", "History"]) {
-            await page.getByRole("button", { name: new RegExp(btnLabel) }).click();
-            await expect(page.getByRole("dialog")).toBeVisible();
+          for (const btnLabel of ["Look", "Design", "Fix", "Captions", "History"]) {
+            await page.locator(".editor-tool-chips").getByRole("button", { name: new RegExp(`^${btnLabel}`) }).click();
+            const dialog = page.getByRole("dialog");
+            await expect(dialog).toBeVisible();
+            await page.waitForTimeout(450);
+            const box = await dialog.boundingBox();
+            expect(box).not.toBeNull();
+            expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 2);
             await assertLayoutAndA11y(page, `sheet-${btnLabel}@320-${theme}`, true);
-            if (theme === "dark" && btnLabel === "Adjust Design") {
-              await page.screenshot({ path: path.join(SCREENSHOT_DIR, `editor_sheet_adjust_320_dark.png`) });
+
+            if (btnLabel === "Fix") {
+              const submitBtn = dialog.getByRole("button", { name: /Apply AI Fix/i });
+              await dialog.locator("textarea").fill("addd");
+              await expect(submitBtn).toBeDisabled();
+              await dialog.locator("textarea").fill("Make headline shorter");
+              await expect(submitBtn).toBeEnabled();
+            }
+
+            if (theme === "dark" && btnLabel === "Design") {
+              await page.screenshot({ path: path.join(SCREENSHOT_DIR, "editor_sheet_adjust_320_dark.png") });
             }
             await page.keyboard.press("Escape");
-            await expect(page.getByRole("dialog")).toBeHidden();
+            await expect(dialog).toBeHidden();
           }
         }
       }

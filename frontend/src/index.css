@@ -93,7 +93,7 @@ body {
   color: var(--text);
   line-height: 1.45;
   -webkit-tap-highlight-color: transparent;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 a {
@@ -460,20 +460,20 @@ a {
 /* Radix Tabs */
 .tabs-list {
   display: flex;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.35rem;
   padding: 0.3rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   margin-bottom: 1rem;
-  overflow-x: auto;
 }
 
 .tab-trigger {
-  flex: 1;
-  min-width: 72px;
+  flex: 1 1 auto;
+  min-width: 60px;
   min-height: 44px;
-  padding: 0.45rem 0.75rem;
+  padding: 0.45rem 0.6rem;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -792,7 +792,7 @@ a {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 0.75rem 0.85rem calc(5.75rem + env(safe-area-inset-bottom));
+  padding: 0.75rem 0.85rem calc(7.5rem + env(safe-area-inset-bottom));
 }
 
 .editor-header-bar {
@@ -800,6 +800,7 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
   margin-bottom: 0.65rem;
 }
 
@@ -877,8 +878,8 @@ a {
 
   .editor-grid {
     display: grid;
-    grid-template-columns: minmax(360px, 460px) minmax(0, 1fr);
-    gap: 1.5rem;
+    grid-template-columns: minmax(280px, 370px) minmax(0, 1fr);
+    gap: 1.25rem;
     align-items: start;
   }
 

@@ -709,33 +709,33 @@ export function PostEditorPage() {
             <Tabs.Content value="history">{renderHistoryPanel()}</Tabs.Content>
           </Tabs.Root>
         </div>
-      </div>
 
-      {/* Mobile Controls: Large Swipeable Variants + Scrollable Tool Chips */}
-      <div className="editor-mobile-controls">
-        {variants.length > 0 && renderLooksPanel()}
+        {/* Mobile Controls inside .editor-grid so sticky preview stays pinned above them */}
+        <div className="editor-mobile-controls">
+          {variants.length > 0 && renderLooksPanel()}
 
-        <div className="editor-tool-chips" aria-label="Editor tools">
-          <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("look")}>
-            <Palette size={16} aria-hidden="true" />
-            <span>Look</span>
-          </button>
-          <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("design")}>
-            <Sliders size={16} aria-hidden="true" />
-            <span>Design</span>
-          </button>
-          <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("fix")}>
-            <Sparkles size={16} aria-hidden="true" />
-            <span>Fix ({fixesLeft})</span>
-          </button>
-          <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("captions")}>
-            <MessageSquare size={16} aria-hidden="true" />
-            <span>Captions</span>
-          </button>
-          <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("history")}>
-            <History size={16} aria-hidden="true" />
-            <span>History</span>
-          </button>
+          <div className="editor-tool-chips" aria-label="Editor tools">
+            <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("look")}>
+              <Palette size={16} aria-hidden="true" />
+              <span>Look</span>
+            </button>
+            <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("design")}>
+              <Sliders size={16} aria-hidden="true" />
+              <span>Design</span>
+            </button>
+            <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("fix")}>
+              <Sparkles size={16} aria-hidden="true" />
+              <span>Fix ({fixesLeft})</span>
+            </button>
+            <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("captions")}>
+              <MessageSquare size={16} aria-hidden="true" />
+              <span>Captions</span>
+            </button>
+            <button type="button" className="btn editor-tool-chip" onClick={() => setOpenSheet("history")}>
+              <History size={16} aria-hidden="true" />
+              <span>History</span>
+            </button>
+          </div>
         </div>
       </div>
 
