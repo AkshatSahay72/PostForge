@@ -21,7 +21,7 @@ from app.renderer.schemas import (
     TextItemConfig,
     ZoneSpec,
 )
-from app.renderer.templates import STARTER_TEMPLATES
+from app.renderer.templates import STARTER_TEMPLATES, TEMPLATE_ALIASES
 
 # Compact static-schema-first system prompt to minimize tokens & leverage prefix caching
 GENERATE_SYSTEM_PROMPT = """Return ONLY valid JSON matching this schema:
@@ -263,8 +263,8 @@ def generate_layout_and_captions(
                 )
             )
             parsed = GenerateLLMOutput.model_validate_json(res.content)
-            if parsed.config.template_id not in valid_slugs:
-                parsed.config.template_id = default_slug
+            resolved_tpl = TEMPLATE_ALIASES.get(parsed.config.template_id, parsed.config.template_id)
+            parsed.config.template_id = resolved_tpl if resolved_tpl in valid_slugs else default_slug
             if len(parsed.captions) < 2:
                 fallback = build_deterministic_fallback(shop, brand, parsed.config.template_id, description, language)
                 parsed.captions = (parsed.captions + fallback.captions)[:2]

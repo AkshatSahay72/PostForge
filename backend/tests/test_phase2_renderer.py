@@ -9,7 +9,7 @@ from PIL import Image
 from app.renderer.colors import compute_on_color, contrast_ratio, ensure_wcag_aa, resolve_palette
 from app.renderer.engine import render
 from app.renderer.image_utils import preprocess_uploaded_photo
-from app.renderer.schemas import BrandSpec, RenderConfig
+from app.renderer.schemas import BrandSpec, RenderConfig, TemplateSpec, ZoneSpec
 from app.renderer.templates import STARTER_TEMPLATES, get_template
 
 SAMPLES_DIR = Path(__file__).resolve().parents[1] / "assets" / "samples"
@@ -73,10 +73,34 @@ def test_autofit_warns_on_unreadable_overflow() -> None:
 
 def test_collision_focus_region_triggers_fallback_zone() -> None:
     brand = BrandSpec()
-    template = get_template("new_stock_v1")
-    # Put photo focus directly under headline's default bottom zone (y ~ 0.70)
+    template = TemplateSpec(
+        slug="overlay_test",
+        name="Overlay Test",
+        zones={
+            "photo_main": ZoneSpec(name="photo_main", kind="photo", x=0.0, y=0.0, width=1.0, height=1.0),
+            "headline": ZoneSpec(
+                name="headline",
+                kind="text",
+                x=0.055,
+                y=0.64,
+                width=0.89,
+                height=0.14,
+                fallback_zone="headline_top",
+                overlaps_photo=True,
+            ),
+            "headline_top": ZoneSpec(
+                name="headline_top",
+                kind="text",
+                x=0.055,
+                y=0.12,
+                width=0.89,
+                height=0.14,
+                overlaps_photo=True,
+            ),
+        },
+    )
     cfg = RenderConfig(
-        template_id="new_stock_v1",
+        template_id="overlay_test",
         photo={"zone": "photo_main", "fit": "cover", "focus": {"x": 0.5, "y": 0.70}},
         texts=[{"zone": "headline", "text": "NEW STOCK ARRIVED", "size": "large", "language": "en"}],
         style={"overlay": "gradient_bottom", "color_scheme": "default"},
@@ -88,10 +112,26 @@ def test_collision_focus_region_triggers_fallback_zone() -> None:
 
 def test_contrast_protection_on_bright_photo_with_no_overlay() -> None:
     brand = BrandSpec(primary_color="#1E3A8A", secondary_color="#F59E0B")
-    template = get_template("new_stock_v1")
+    template = TemplateSpec(
+        slug="bright_test",
+        name="Bright Test",
+        zones={
+            "photo_main": ZoneSpec(name="photo_main", kind="photo", x=0.0, y=0.0, width=1.0, height=1.0),
+            "headline": ZoneSpec(
+                name="headline",
+                kind="text",
+                x=0.055,
+                y=0.64,
+                width=0.89,
+                height=0.14,
+                color_role="on_primary",
+                overlaps_photo=True,
+            ),
+        },
+    )
     bright_photo = _solid_photo_bytes(color=(250, 250, 250))
     cfg = RenderConfig(
-        template_id="new_stock_v1",
+        template_id="bright_test",
         texts=[{"zone": "headline", "text": "ULTRA CEMENT", "size": "large", "language": "en"}],
         style={"overlay": "none", "color_scheme": "default"},
     )
@@ -127,7 +167,8 @@ def test_sample_templates_en_hi_pa_render_cleanly() -> None:
     photo = (SAMPLES_DIR / "cement_bags.jpg").read_bytes()
     logo = (SAMPLES_DIR / "shop_logo.png").read_bytes()
 
-    assert set(STARTER_TEMPLATES.keys()) == {"new_stock_v1", "offer_banner_v1", "product_showcase_v1"}
+    assert set(STARTER_TEMPLATES.keys()) == {"new_stock", "offer", "announcement"}
+    assert get_template("new_stock_v1").slug == "new_stock"
 
     for sample_name in ("sample_en.json", "sample_hi.json", "sample_pa.json"):
         cfg = RenderConfig.model_validate_json((SAMPLES_DIR / sample_name).read_text(encoding="utf-8"))

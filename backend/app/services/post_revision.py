@@ -9,6 +9,7 @@ from app.llm.schemas import AdjustAction, RenderPatch
 from app.models import LLMUsageLog, Shop, Template
 from app.renderer.layout import SIZE_ORDER
 from app.renderer.schemas import LanguageCode, RenderConfig
+from app.renderer.templates import TEMPLATE_ALIASES
 from app.services.post_generation import check_daily_quota
 
 REVISE_SYSTEM_PROMPT = """Return ONLY a JSON patch of CHANGED fields (never return unchanged fields):
@@ -153,8 +154,9 @@ def apply_quick_adjust(
                 item["zone"] = "subtext"
 
     elif action == "change_template":
-        if template_id and (not valid_template_slugs or template_id in valid_template_slugs):
-            data["template_id"] = template_id
+        resolved = TEMPLATE_ALIASES.get(template_id, template_id) if template_id else None
+        if resolved and (not valid_template_slugs or resolved in valid_template_slugs):
+            data["template_id"] = resolved
 
     elif action == "toggle_overlay":
         cycle = ["none", "gradient_bottom", "band"]

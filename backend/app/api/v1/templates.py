@@ -8,7 +8,7 @@ from app.api.deps import get_current_shop_id
 from app.api.v1.schemas import TemplateResponse
 from app.core.database import get_db
 from app.models import Template
-from app.renderer.templates import STARTER_TEMPLATES
+from app.renderer.templates import STARTER_TEMPLATES, TEMPLATE_ALIASES
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -49,7 +49,13 @@ def list_templates(
         .where(or_(Template.shop_id.is_(None), Template.shop_id == shop_id))
         .order_by(Template.created_at.asc())
     )
-    rows = db.execute(stmt).scalars().all()
+    rows = (
+        db.execute(stmt)
+        .scalars()
+        .all()
+    )
+    # Filter out retired v1 rows if any exist in DB so UI shows the 3 current templates
+    rows = [t for t in rows if t.slug not in TEMPLATE_ALIASES]
     return [
         TemplateResponse(
             id=t.id,
@@ -81,7 +87,8 @@ def get_template_detail(
         parsed_uuid = uuid.UUID(template_id)
         stmt = stmt.where(Template.id == parsed_uuid)
     except ValueError:
-        stmt = stmt.where(Template.slug == template_id)
+        resolved_slug = TEMPLATE_ALIASES.get(template_id, template_id)
+        stmt = stmt.where(Template.slug == resolved_slug)
 
     tpl = db.execute(stmt).scalar_one_or_none()
     if tpl is None:

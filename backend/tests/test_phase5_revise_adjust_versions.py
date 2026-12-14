@@ -174,16 +174,16 @@ def test_revise_limit_adjust_undo_approve_and_isolation(phase5_env) -> None:
         adj2 = client.post(
             f"/api/v1/posts/{post_id}/adjust",
             headers=h_a,
-            json={"action": "change_template", "template_id": "offer_banner_v1"},
+            json={"action": "change_template", "template_id": "offer"},
         )
         assert adj2.status_code == 200
-        assert adj2.json()["config_json"]["template_id"] == "offer_banner_v1"
+        assert adj2.json()["config_json"]["template_id"] == "offer"
         assert llm.calls == 1
 
         # Restore v1 (undo)
         restored = client.post(f"/api/v1/posts/{post_id}/restore/1", headers=h_a)
         assert restored.status_code == 200
-        assert restored.json()["config_json"]["template_id"] == "new_stock_v1"
+        assert restored.json()["config_json"]["template_id"] == "new_stock"
         assert restored.json()["current_version"] == 4
 
         # Max 5 AI revisions
