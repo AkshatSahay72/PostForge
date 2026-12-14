@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from app.renderer.colors import (
     RGB,
     compute_on_color,
+    contrast_ratio,
     ensure_wcag_aa,
     hex_to_rgb,
     resolve_palette,
@@ -503,7 +504,7 @@ def render_layered(
             is_display=is_display,
         )
 
-        # Enforce headline >= 2.5x subline size hierarchy
+        # Enforce headline >= 2.5x subline size hierarchy and subline >= 34px on 1080p
         if zone.name in ("headline", "headline_top"):
             headline_px_used = fitted.font_size
             if zone.valign == "top":
@@ -512,16 +513,23 @@ def render_layered(
                 headline_bottom_y = rect.y2 - pad_y
             else:
                 headline_bottom_y = rect.y1 + max(pad_y, (rect.height - fitted.text_height) // 2) + fitted.text_height
-        elif zone.name in ("subtext", "subtext_top") and headline_px_used is not None:
-            max_sub_px = max(24, int(headline_px_used / 2.5))
-            if fitted.font_size > max_sub_px:
+        elif zone.name in ("subtext", "subtext_top"):
+            min_sub_px = int(round(canvas_w * (34.0 / 1080.0)))
+            target_sub_px = max(min_sub_px, fitted.font_size)
+            if headline_px_used is not None:
+                cap_sub_px = int(headline_px_used / 2.5)
+                if cap_sub_px >= min_sub_px:
+                    target_sub_px = min(target_sub_px, cap_sub_px)
+                else:
+                    target_sub_px = min_sub_px
+            if target_sub_px != fitted.font_size:
                 from app.renderer.layout import _wrap_text, load_font
 
-                sub_font = load_font(item.language, brand.font_choice, max_sub_px, is_display=False)
+                sub_font = load_font(item.language, brand.font_choice, target_sub_px, is_display=False)
                 lines, _ = _wrap_text(draw, item.text, sub_font, inner_w)
-                lh = int(round(max_sub_px * 1.25))
+                lh = int(round(target_sub_px * 1.25))
                 fitted.font = sub_font
-                fitted.font_size = max_sub_px
+                fitted.font_size = target_sub_px
                 fitted.lines = lines
                 fitted.line_height = lh
                 fitted.text_height = lh * len(lines)
@@ -597,6 +605,16 @@ def render_layered(
                 line_x = rect.x1 + pad_x
 
             is_headline = zone.name in ("headline", "headline_top")
+            hl_color = None
+            if is_headline and highlight_word:
+                accent_hex = palette["accent"]
+                if contrast_ratio(accent_hex, bg_rgb) >= 3.0:
+                    hl_color = accent_hex
+                elif contrast_ratio(palette["secondary"], bg_rgb) >= 3.0:
+                    hl_color = palette["secondary"]
+                else:
+                    hl_color, _, _ = ensure_wcag_aa(accent_hex, bg_rgb, palette, large_text=True)
+
             draw_text_line_with_effects(
                 text_layer,
                 (line_x, cursor_y),
@@ -604,7 +622,7 @@ def render_layered(
                 fitted.font,
                 chosen_fg,
                 highlight_word=highlight_word if is_headline else None,
-                highlight_hex=palette["secondary"] if is_headline else None,
+                highlight_hex=hl_color,
                 shadow_offset=(0, 6) if zone.kind != "badge" else (0, 0),
                 stroke_width=max(2, fitted.font_size // 28) if (is_headline and zone.overlaps_photo) else 0,
             )
