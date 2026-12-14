@@ -155,6 +155,7 @@ class PhotoResponse(BaseModel):
     size_bytes: int
     width: int
     height: int
+    photo_profile: dict | None = None
     created_at: datetime
 
 

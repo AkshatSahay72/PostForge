@@ -30,6 +30,7 @@ def _to_photo_response(photo: Photo, storage: R2Storage) -> PhotoResponse:
         size_bytes=photo.size_bytes,
         width=photo.width,
         height=photo.height,
+        photo_profile=photo.photo_profile,
         created_at=photo.created_at,
     )
 

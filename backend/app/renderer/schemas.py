@@ -178,3 +178,55 @@ class RenderResult(BaseModel):
     width: int
     height: int
     warnings: list[RenderWarning] = Field(default_factory=list)
+
+
+class BBox(BaseModel):
+    """Normalized bounding box (0..1)."""
+
+    x: float = Field(default=0.1, ge=0.0, le=1.0)
+    y: float = Field(default=0.1, ge=0.0, le=1.0)
+    w: float = Field(default=0.8, ge=0.0, le=1.0)
+    h: float = Field(default=0.8, ge=0.0, le=1.0)
+
+
+class EmptyRegions(BaseModel):
+    """Normalized emptiness scores (0..1, higher = emptier/calmer) for each edge."""
+
+    left: float = Field(default=0.5, ge=0.0, le=1.0)
+    right: float = Field(default=0.5, ge=0.0, le=1.0)
+    top: float = Field(default=0.5, ge=0.0, le=1.0)
+    bottom: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class CutoutQuality(BaseModel):
+    """Validation metrics for an optional foreground cutout."""
+
+    foreground_pct: float = Field(default=0.0, ge=0.0, le=1.0)
+    edges_touched: int = Field(default=0, ge=0, le=4)
+    smoothness: float = Field(default=1.0, ge=0.0, le=1.0)
+    accepted: bool = False
+
+
+class PhotoProfile(BaseModel):
+    """Structured photo insight extracted without sending images to the LLM."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: int = 1
+    subject_bbox: BBox = Field(default_factory=BBox)
+    focus_point: FocusPoint = Field(default_factory=FocusPoint)
+    subject_size_pct: float = Field(default=0.5, ge=0.0, le=1.0)
+    orientation: Literal["portrait", "landscape", "square"] = "square"
+    brightness: float = Field(default=0.5, ge=0.0, le=1.0)
+    contrast: float = Field(default=0.5, ge=0.0, le=1.0)
+    sharpness: float = Field(default=0.5, ge=0.0, le=1.0)
+    blur_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    dominant_colors_subject: list[str] = Field(default_factory=list)
+    dominant_colors_background: list[str] = Field(default_factory=list)
+    background_busyness: float = Field(default=0.3, ge=0.0, le=1.0)
+    empty_regions: EmptyRegions = Field(default_factory=EmptyRegions)
+    category_guess: str = "product"
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    visible_text: list[str] = Field(default_factory=list)
+    cutout_available: bool = False
+    cutout_quality: CutoutQuality = Field(default_factory=CutoutQuality)
