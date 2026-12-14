@@ -2,6 +2,7 @@ from app.renderer.layers import render_layered
 from app.renderer.schemas import (
     AspectRatio,
     BrandSpec,
+    PhotoProfile,
     QualityMode,
     RenderConfig,
     RenderResult,
@@ -19,6 +20,7 @@ def render(
     logo_bytes: bytes | None = None,
     aspect: AspectRatio = "1:1",
     cutout_bytes: bytes | None = None,
+    photo_profile: PhotoProfile | None = None,
 ) -> RenderResult:
     """Pure deterministic Pillow renderer. Makes zero LLM calls."""
     return render_layered(
@@ -30,4 +32,5 @@ def render(
         logo_bytes=logo_bytes,
         aspect=aspect,
         cutout_bytes=cutout_bytes,
+        photo_profile=photo_profile,
     )

@@ -36,6 +36,7 @@ from app.renderer.schemas import (
     BrandSpec,
     FocusPoint,
     LanguageCode,
+    PhotoProfile,
     QualityMode,
     RenderConfig,
     RenderResult,
@@ -286,6 +287,54 @@ def _pick_non_colliding_zone_and_size(
     return candidate_zone, rect, chosen_size, warnings
 
 
+def _blend_palette_with_profile(
+    palette: dict[str, str],
+    profile: PhotoProfile | None,
+    color_scheme: str,
+) -> dict[str, str]:
+    """Derive accent tint from subject dominant colors combined with logo colors, preserving WCAG AA."""
+    if profile is None or color_scheme != "default" or not profile.dominant_colors_subject:
+        return palette
+    updated = dict(palette)
+    primary = updated["primary"]
+    for cand in profile.dominant_colors_subject:
+        if not cand.startswith("#") or len(cand) != 7:
+            continue
+        r, g, b = hex_to_rgb(cand)
+        # Skip near-black / near-white / near-grey neutrals for accent
+        if max(r, g, b) - min(r, g, b) < 28:
+            continue
+        if contrast_ratio(cand, primary) >= 3.0:
+            updated["accent"] = cand
+            break
+    return updated
+
+
+def _effective_focus(config_focus: FocusPoint, profile: PhotoProfile | None) -> FocusPoint:
+    """Use PhotoProfile focus_point when config focus is still at default (0.5, 0.5)."""
+    if profile is None:
+        return config_focus
+    if abs(config_focus.x - 0.5) < 1e-3 and abs(config_focus.y - 0.5) < 1e-3:
+        return FocusPoint(
+            x=max(0.0, min(1.0, float(profile.focus_point.x))),
+            y=max(0.0, min(1.0, float(profile.focus_point.y))),
+        )
+    return config_focus
+
+
+def _scrim_alpha_for_profile(overlay: str, profile: PhotoProfile | None) -> int:
+    """Adjust scrim opacity based on PhotoProfile.background_busyness."""
+    base = 232 if overlay == "gradient_bottom" else 242
+    if profile is None:
+        return base
+    busy = float(profile.background_busyness)
+    if busy > 0.5:
+        return min(250, int(base + (busy - 0.5) * 32))
+    if busy < 0.2:
+        return max(185, int(base - (0.2 - busy) * 120))
+    return base
+
+
 def render_layered(
     config: RenderConfig,
     template: TemplateSpec,
@@ -296,13 +345,18 @@ def render_layered(
     logo_bytes: bytes | None = None,
     aspect: AspectRatio = "1:1",
     cutout_bytes: bytes | None = None,
+    photo_profile: PhotoProfile | None = None,
 ) -> RenderResult:
     """Pure layered Pillow renderer with 2x internal supersampling + LANCZOS downsample."""
     out_w, out_h = _target_dimensions(quality, aspect)
     scale = 2
     canvas_w, canvas_h = out_w * scale, out_h * scale
 
-    palette = resolve_palette(brand, config.style.color_scheme)
+    palette = _blend_palette_with_profile(
+        resolve_palette(brand, config.style.color_scheme),
+        photo_profile,
+        config.style.color_scheme,
+    )
     warnings: list[RenderWarning] = []
 
     # Layer 1: Background (rich brand gradient + subtle 6-8% dot pattern faded behind photo)
@@ -347,22 +401,23 @@ def render_layered(
             enforce_safe_margin=False,
         )
         is_full_bleed = photo_zone.width >= 0.99 and photo_zone.height >= 0.99
+        effective_focus = _effective_focus(config.photo.focus, photo_profile)
         _place_photo_layer(
             canvas,
             photo_bytes,
             photo_rect,
             config.photo.fit,
-            config.photo.focus,
+            effective_focus,
             palette,
             is_full_bleed=is_full_bleed,
             cutout_bytes=cutout_bytes,
         )
-        focus_rect = compute_focus_rect(photo_rect, config.photo.focus.x, config.photo.focus.y)
+        focus_rect = compute_focus_rect(photo_rect, effective_focus.x, effective_focus.y)
 
         # Layer 3: Gradient Scrim (ensures text sits directly on photo/background without flat boxes)
         if config.style.overlay != "none":
             scrim_start = 0.36 if config.style.overlay == "gradient_bottom" else 0.52
-            scrim_alpha = 232 if config.style.overlay == "gradient_bottom" else 242
+            scrim_alpha = _scrim_alpha_for_profile(config.style.overlay, photo_profile)
             scrim = gradient_scrim(
                 canvas_w,
                 canvas_h,
@@ -432,6 +487,14 @@ def render_layered(
             continue
 
         base_zone = template.zones[item.zone]
+        if (
+            photo_profile is not None
+            and item.zone == "headline"
+            and base_zone.overlaps_photo
+            and "headline_top" in template.zones
+            and photo_profile.empty_regions.top > photo_profile.empty_regions.bottom + 0.15
+        ):
+            base_zone = template.zones["headline_top"]
         if len(item.text) > base_zone.max_chars:
             warnings.append(
                 RenderWarning(
