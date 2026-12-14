@@ -47,6 +47,12 @@ export async function runBrowserPhotoInsight(
   businessType: string,
   onProgress?: (msg: string) => void
 ): Promise<BrowserInsightResult> {
+  // Heavy 180MB+ client-side ONNX/CLIP models are opt-in via VITE_ENABLE_BROWSER_AI=true
+  // so mobile uploads stay instant (<1s) using fast server-side classical analysis.
+  if (import.meta.env.VITE_ENABLE_BROWSER_AI !== "true") {
+    return { cutoutBlob: null, clientProfile: null };
+  }
+
   let cutoutBlob: Blob | null = null;
   const profile: { category_guess?: string; confidence?: number; visible_text?: string[] } = {};
 
