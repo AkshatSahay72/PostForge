@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import { api, LanguageCode, PostItem, PostVersionItem, TemplateItem } from "../api";
+import { useLocation, useParams } from "react-router-dom";
+import { api, LanguageCode, PostItem, PostVariantPreview, PostVersionItem, TemplateItem } from "../api";
 
 export function PostEditorPage() {
   const { id } = useParams<{ id: string }>();
-  const [post, setPost] = useState<PostItem | null>(null);
+  const location = useLocation();
+  const navState = location.state as { initialPost?: PostItem } | null;
+  const [post, setPost] = useState<PostItem | null>(navState?.initialPost ?? null);
+  const [variants, setVariants] = useState<PostVariantPreview[]>(navState?.initialPost?.variants ?? []);
   const [versions, setVersions] = useState<PostVersionItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [instruction, setInstruction] = useState("");
@@ -21,6 +24,9 @@ export function PostEditorPage() {
         api.listTemplates(),
       ]);
       setPost(p);
+      if (p.variants && p.variants.length > 0) {
+        setVariants(p.variants);
+      }
       setVersions(vers);
       setTemplates(tpls);
     } catch (e) {
@@ -169,6 +175,25 @@ export function PostEditorPage() {
 
       <div className="grid-2">
         <div className="card">
+          {variants.length > 0 && (
+            <div className="variant-strip" aria-label="Template Variants">
+              {variants.map((v) => {
+                const activeTpl = String((post.config_json as { template_id?: string }).template_id || "");
+                return (
+                  <button
+                    key={v.template_id}
+                    type="button"
+                    className={`variant-card ${activeTpl === v.template_id ? "active" : ""}`}
+                    disabled={busy}
+                    onClick={() => runAdjust("change_template", { template_id: v.template_id })}
+                  >
+                    <img src={v.preview_url} alt={v.template_name} />
+                    <span>{v.template_name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {post.preview_url && <img src={post.preview_url} alt="Post preview" className="preview-img" />}
 
           <div className="action-grid">
@@ -221,20 +246,36 @@ export function PostEditorPage() {
                 Swap Colors
               </button>
             </div>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label>Switch Template</label>
-              <select
-                className="select"
-                value={String((post.config_json as { template_id?: string }).template_id || "")}
-                onChange={(e) => runAdjust("change_template", { template_id: e.target.value })}
-                disabled={busy}
-              >
-                {templates.map((t) => (
-                  <option key={t.slug} value={t.slug}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+            <div className="grid-2">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Switch Template</label>
+                <select
+                  className="select"
+                  value={String((post.config_json as { template_id?: string }).template_id || "")}
+                  onChange={(e) => runAdjust("change_template", { template_id: e.target.value })}
+                  disabled={busy}
+                >
+                  {templates.map((t) => (
+                    <option key={t.slug} value={t.slug}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Language</label>
+                <select
+                  className="select"
+                  value={String((post.config_json as { language?: string }).language || "en")}
+                  onChange={(e) => runAdjust("change_language", { language: e.target.value as LanguageCode })}
+                  disabled={busy}
+                >
+                  <option value="en">English</option>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="hi">Hindi</option>
+                  <option value="pa">Punjabi</option>
+                </select>
+              </div>
             </div>
           </div>
 

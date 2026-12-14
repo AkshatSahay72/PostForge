@@ -1,4 +1,4 @@
-export type LanguageCode = "en" | "hi" | "pa";
+export type LanguageCode = "en" | "hi" | "pa" | "hinglish";
 
 export interface UserMe {
   id: string;
@@ -67,6 +67,12 @@ export interface RenderWarning {
   message: string;
 }
 
+export interface PostVariantPreview {
+  template_id: string;
+  template_name: string;
+  preview_url: string;
+}
+
 export interface PostItem {
   id: string;
   shop_id: string;
@@ -80,6 +86,7 @@ export interface PostItem {
   preview_url: string;
   config_json: Record<string, unknown>;
   warnings: RenderWarning[];
+  variants?: PostVariantPreview[];
   used_fallback: boolean;
   created_at: string;
   updated_at: string;

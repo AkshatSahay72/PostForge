@@ -12,6 +12,7 @@ export function NewPostPage() {
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,13 +33,14 @@ export function NewPostPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setUploadError(null);
     setError(null);
     try {
       const created = await api.uploadPhoto(file);
       setPhotos((prev) => [created, ...prev]);
       setSelectedPhotoId(created.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setUploadError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
     }
@@ -59,7 +61,7 @@ export function NewPostPage() {
         template_id: selectedTemplate || undefined,
         language,
       });
-      navigate(`/posts/${post.id}`);
+      navigate(`/posts/${post.id}`, { state: { initialPost: post } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generation failed");
     } finally {
@@ -85,6 +87,11 @@ export function NewPostPage() {
                 disabled={uploading}
               />
             </label>
+            {uploadError && (
+              <div className="error-box" style={{ marginTop: "0.6rem", marginBottom: 0 }}>
+                {uploadError}
+              </div>
+            )}
           </div>
 
           {photos.length > 0 && (
@@ -123,6 +130,7 @@ export function NewPostPage() {
                 onChange={(e) => setLanguage(e.target.value as LanguageCode)}
               >
                 <option value="en">English</option>
+                <option value="hinglish">Hinglish</option>
                 <option value="hi">Hindi (हिंदी)</option>
                 <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
               </select>
