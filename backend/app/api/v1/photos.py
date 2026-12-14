@@ -8,7 +8,8 @@ from app.api.v1.schemas import PhotoResponse
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models import Photo
-from app.renderer.image_utils import preprocess_uploaded_photo
+from app.renderer.image_utils import PhotoQualityError, preprocess_photo_pipeline
+from app.services.bg_removal import try_remove_background
 from app.storage.r2 import R2Storage, build_shop_object_key
 
 router = APIRouter(prefix="/photos", tags=["photos"])
@@ -48,10 +49,13 @@ async def upload_photo(
 
     raw_bytes = await file.read()
     try:
-        processed_bytes, width, height, final_ctype = preprocess_uploaded_photo(
+        orig_bytes, enhanced_bytes, width, height, final_ctype = preprocess_photo_pipeline(
             raw_bytes,
             max_upload_bytes=settings.max_upload_size_bytes,
+            enforce_quality_gate=True,
         )
+    except PhotoQualityError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except ValueError as exc:
         code = (
             status.HTTP_413_CONTENT_TOO_LARGE
@@ -60,16 +64,28 @@ async def upload_photo(
         )
         raise HTTPException(status_code=code, detail=str(exc)) from exc
 
-    key = build_shop_object_key(shop_id, "photos", file.filename or "photo.jpg")
-    storage.upload_bytes(key, processed_bytes, content_type=final_ctype)
+    base_name = file.filename or "photo.jpg"
+    orig_key = build_shop_object_key(shop_id, "photos", f"orig_{base_name}")
+    storage.upload_bytes(orig_key, orig_bytes, content_type=final_ctype)
+
+    key = build_shop_object_key(shop_id, "photos", base_name)
+    storage.upload_bytes(key, enhanced_bytes, content_type=final_ctype)
+
+    cutout_key: str | None = None
+    cutout_bytes = try_remove_background(enhanced_bytes)
+    if cutout_bytes:
+        cutout_key = build_shop_object_key(shop_id, "photos", f"cutout_{base_name}.png")
+        storage.upload_bytes(cutout_key, cutout_bytes, content_type="image/png")
 
     repo = make_tenant_repo(db, Photo, shop_id)
     photo = Photo(
         shop_id=shop_id,
         storage_key=key,
-        original_filename=file.filename or "photo.jpg",
+        original_key=orig_key,
+        cutout_key=cutout_key,
+        original_filename=base_name,
         content_type=final_ctype,
-        size_bytes=len(processed_bytes),
+        size_bytes=len(enhanced_bytes),
         width=width,
         height=height,
     )

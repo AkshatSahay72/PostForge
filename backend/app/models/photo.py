@@ -20,6 +20,8 @@ class Photo(Base):
         index=True,
     )
     storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    original_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    cutout_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     original_filename: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     content_type: Mapped[str] = mapped_column(String(80), default="image/jpeg", nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

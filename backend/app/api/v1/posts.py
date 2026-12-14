@@ -84,6 +84,7 @@ def _render_and_store_preview(
     config: RenderConfig,
 ) -> tuple[str, list[dict]]:
     photo_bytes = storage.download_bytes(photo_model.storage_key)
+    cutout_bytes = storage.download_bytes(photo_model.cutout_key) if photo_model.cutout_key else None
     logo_bytes = storage.download_bytes(brand.logo_key) if brand.logo_key else None
     result = render(
         config=config,
@@ -92,6 +93,7 @@ def _render_and_store_preview(
         photo_bytes=photo_bytes,
         quality="preview",
         logo_bytes=logo_bytes,
+        cutout_bytes=cutout_bytes,
     )
     render_key = build_shop_object_key(shop_id, "renders", "preview.jpg")
     storage.upload_bytes(render_key, result.image_bytes, content_type=result.mime_type)
@@ -253,6 +255,7 @@ def download_post(
 
     config = RenderConfig.model_validate(ver.config_json)
     photo_bytes = storage.download_bytes(photo.storage_key)
+    cutout_bytes = storage.download_bytes(photo.cutout_key) if photo.cutout_key else None
     logo_bytes = storage.download_bytes(brand.logo_key) if brand.logo_key else None
 
     result = render(
@@ -263,6 +266,7 @@ def download_post(
         quality="final",
         logo_bytes=logo_bytes,
         aspect=aspect,
+        cutout_bytes=cutout_bytes,
     )
 
     out_bytes = result.image_bytes

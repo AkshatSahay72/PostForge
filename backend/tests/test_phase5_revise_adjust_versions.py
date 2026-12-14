@@ -103,9 +103,17 @@ def phase5_env():
 
 
 def _photo_bytes() -> bytes:
-    img = Image.new("RGB", (800, 800), (70, 90, 110))
+    import random
+    from PIL import ImageDraw
+    rng = random.Random(42)
+    img = Image.new("RGB", (900, 900), (140, 145, 150))
+    d = ImageDraw.Draw(img)
+    for y in range(0, 900, 18):
+        for x in range(0, 900, 18):
+            c = rng.randint(60, 210)
+            d.rectangle([(x, y), (x + 15, y + 15)], fill=(c, (c + 30) % 255, (c + 70) % 255))
     buf = io.BytesIO()
-    img.save(buf, format="JPEG")
+    img.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
 
 

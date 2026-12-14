@@ -42,8 +42,11 @@ class Settings(BaseSettings):
     groq_max_tokens: int = 600
     default_daily_llm_quota: int = 20
 
-    # Uploads
+    # Uploads & Photo Pipeline
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    enable_bg_removal: bool = False
+    bg_removal_model: str = "u2netp"
+    bg_removal_timeout_seconds: int = 15
 
     @field_validator("database_url", mode="before")
     @classmethod

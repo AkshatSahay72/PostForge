@@ -80,9 +80,16 @@ def _make_logo_bytes() -> bytes:
 
 
 def _make_photo_bytes() -> bytes:
-    img = Image.new("RGB", (800, 600), (120, 130, 140))
+    import random
+    rng = random.Random(42)
+    img = Image.new("RGB", (900, 900), (140, 145, 150))
+    d = ImageDraw.Draw(img)
+    for y in range(0, 900, 18):
+        for x in range(0, 900, 18):
+            c = rng.randint(60, 210)
+            d.rectangle([(x, y), (x + 15, y + 15)], fill=(c, (c + 30) % 255, (c + 70) % 255))
     buf = io.BytesIO()
-    img.save(buf, format="JPEG")
+    img.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
 
 
@@ -185,7 +192,7 @@ def test_invite_only_auth_and_tenant_isolation(api_client) -> None:
     )
     assert photo_resp.status_code == 201
     photo_a_id = photo_resp.json()["id"]
-    assert len(fake_s3.objects) == 2  # 1 logo + 1 photo
+    assert len(fake_s3.objects) == 3  # 1 logo + 1 original + 1 enhanced photo
 
     # TENANT ISOLATION CHECKS: Shop B cannot see or delete Shop A's data
     assert client.get("/api/v1/photos", headers=headers_b).json() == []
