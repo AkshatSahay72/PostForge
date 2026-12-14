@@ -113,13 +113,14 @@ export function OnboardingPage() {
 
       <form onSubmit={onSave} className="card">
         <div className="field">
-          <label>Shop Name</label>
-          <input className="input" value={shopName} onChange={(e) => setShopName(e.target.value)} required />
+          <label htmlFor="onboard-shop-name">Shop Name</label>
+          <input id="onboard-shop-name" className="input" value={shopName} onChange={(e) => setShopName(e.target.value)} required />
         </div>
         <div className="grid-2">
           <div className="field">
-            <label>What do you sell?</label>
+            <label htmlFor="onboard-what-sell">What do you sell?</label>
             <input
+              id="onboard-what-sell"
               className="input"
               value={whatWeSell}
               onChange={(e) => setWhatWeSell(e.target.value)}
@@ -127,8 +128,9 @@ export function OnboardingPage() {
             />
           </div>
           <div className="field">
-            <label>City</label>
+            <label htmlFor="onboard-city">City</label>
             <input
+              id="onboard-city"
               className="input"
               value={city}
               onChange={(e) => setCity(e.target.value)}
@@ -138,8 +140,8 @@ export function OnboardingPage() {
         </div>
         <div className="grid-2">
           <div className="field">
-            <label>Brand Tone</label>
-            <select className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
+            <label htmlFor="onboard-tone">Brand Tone</label>
+            <select id="onboard-tone" className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
               <option value="friendly">Friendly</option>
               <option value="premium">Premium</option>
               <option value="bold">Bold</option>
@@ -148,17 +150,17 @@ export function OnboardingPage() {
             </select>
           </div>
           <div className="field">
-            <label>Phone Number</label>
-            <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765-43210" />
+            <label htmlFor="onboard-phone">Phone Number</label>
+            <input id="onboard-phone" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765-43210" />
           </div>
         </div>
         <div className="field">
-          <label>Tagline</label>
-          <input className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} />
+          <label htmlFor="onboard-tagline">Tagline</label>
+          <input id="onboard-tagline" className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} />
         </div>
         <div className="field">
-          <label>Address</label>
-          <input className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
+          <label htmlFor="onboard-address">Address</label>
+          <input id="onboard-address" className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
         </div>
 
         <div className="field">
@@ -178,8 +180,8 @@ export function OnboardingPage() {
         </div>
 
         <div className="field">
-          <label>Upload Shop Logo (auto-extracts brand colors)</label>
-          <input type="file" accept="image/png,image/jpeg,image/webp" onChange={onLogoUpload} />
+          <label htmlFor="onboard-logo-file">Upload Shop Logo (auto-extracts brand colors)</label>
+          <input id="onboard-logo-file" type="file" accept="image/png,image/jpeg,image/webp" onChange={onLogoUpload} />
         </div>
 
         {brand && (

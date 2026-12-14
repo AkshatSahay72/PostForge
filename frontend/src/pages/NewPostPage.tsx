@@ -166,8 +166,8 @@ export function NewPostPage() {
                       position: "absolute",
                       top: 6,
                       right: 6,
-                      width: 26,
-                      height: 26,
+                      width: 48,
+                      height: 48,
                       borderRadius: "999px",
                       border: "none",
                       background: "rgba(15, 23, 42, 0.78)",
@@ -191,7 +191,7 @@ export function NewPostPage() {
             <div style={{ marginTop: "0.75rem", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
               {!editingCategory ? (
                 <>
-                  <span className="badge" style={{ background: "#eff6ff", color: "#1e3a8a", padding: "0.35rem 0.7rem" }}>
+                  <span className="badge" style={{ background: "var(--primary-soft)", color: "var(--primary)", padding: "0.35rem 0.7rem" }}>
                     We see: <strong>{selectedPhoto.photo_profile.category_guess}</strong>. Right?
                   </span>
                   <button
@@ -240,8 +240,9 @@ export function NewPostPage() {
 
           <div className="grid-2">
             <div className="field">
-              <label>Language</label>
+              <label htmlFor="new-post-lang">Language</label>
               <select
+                id="new-post-lang"
                 className="select"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as LanguageCode)}
@@ -253,8 +254,9 @@ export function NewPostPage() {
               </select>
             </div>
             <div className="field">
-              <label>Template</label>
+              <label htmlFor="new-post-tpl">Template</label>
               <select
+                id="new-post-tpl"
                 className="select"
                 value={selectedTemplate}
                 onChange={(e) => setSelectedTemplate(e.target.value)}
