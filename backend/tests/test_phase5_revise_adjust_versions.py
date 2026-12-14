@@ -50,7 +50,7 @@ class _MockLLM:
                 "texts_upsert": [
                     {
                         "zone": "headline",
-                        "text": f"UPDATED HEADLINE {self.calls}",
+                        "text": "UPDATED HEADLINE",
                         "size": "xlarge",
                         "language": "en",
                         "x": 0.99,

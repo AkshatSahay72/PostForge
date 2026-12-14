@@ -50,7 +50,9 @@ Rules:
 - highlight_word MUST be a key emotional word inside headline (never a number).
 - NEVER output raw x, y, width, or height.
 - Match the requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
+- The user's request ALWAYS takes priority over shop.business_type and photo_insight.
 - If photo_insight is provided, use it ONLY as a hint about the product shown. NEVER invent prices, discounts, numbers, or brand claims from it. Numbers appear ONLY if the user typed them in request. Visible OCR text may suggest a product or brand name, never a claim.
+- If category_mismatch is true, use neutral copy based on request and NEVER insert shop-category product words (e.g. cement, steel, cake) into the headline or subline unless the user typed them.
 
 Few-shot examples:
 1) Cement/Hardware ("Cement shop me new product", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality cement, best rate", badge_text="NEW STOCK", price=null, cta="Call Now"
@@ -274,6 +276,47 @@ def validate_generated_copy(
                 raise ValueError(f"highlight_word '{cfg.highlight_word}' must appear in headline")
 
 
+_CATEGORY_GROUPS: dict[str, set[str]] = {
+    "hardware": {"hardware", "cement", "steel", "tmt", "rebar", "paint", "tile", "tiles", "pipe", "brick", "tool", "tools", "building"},
+    "bakery": {"bakery", "cake", "pastry", "bread", "cookie", "sweet", "mithai"},
+    "boutique": {"boutique", "clothing", "fashion", "garment", "kurti", "saree", "shirt", "dress", "fabric"},
+    "electronics": {"electronics", "mobile", "phone", "charger", "earphone", "tv", "laptop", "gadget"},
+    "pharmacy": {"pharmacy", "medical", "medicine", "tablet", "syrup", "cream", "wash", "tube", "bottle", "lotion", "cosmetics"},
+    "cafe": {"cafe", "coffee", "tea", "chai", "restaurant", "food", "snack", "burger", "pizza"},
+}
+
+
+def detect_category_mismatch(
+    shop_category: str | None,
+    photo_profile: PhotoProfile | dict | None,
+) -> bool:
+    """Return True if a confident photo category guess disagrees with the shop's business category."""
+    if not shop_category or photo_profile is None:
+        return False
+    if isinstance(photo_profile, dict):
+        try:
+            prof = PhotoProfile.model_validate(photo_profile)
+        except Exception:
+            return False
+    else:
+        prof = photo_profile
+
+    guess = (prof.category_guess or "").strip().lower()
+    if not guess or guess in ("product", "item", "object", "other") or prof.confidence < 0.45:
+        return False
+
+    shop_tokens = set(re.findall(r"[a-z]+", shop_category.lower()))
+    guess_tokens = set(re.findall(r"[a-z]+", guess))
+
+    shop_group = next((g for g, kws in _CATEGORY_GROUPS.items() if shop_tokens & kws), None)
+    guess_group = next((g for g, kws in _CATEGORY_GROUPS.items() if guess_tokens & kws), None)
+    if shop_group and guess_group and shop_group != guess_group:
+        return True
+    if shop_group and not (guess_tokens & _CATEGORY_GROUPS[shop_group]):
+        return True
+    return False
+
+
 def format_photo_insight_summary(photo_profile: PhotoProfile | dict | None) -> str:
     """Build a compact text-only photo insight summary for LLM grounding (no images sent)."""
     if photo_profile is None:
@@ -390,6 +433,13 @@ def generate_layout_and_captions(
     }
     if insight_summary:
         user_payload["photo_insight"] = insight_summary
+    shop_cat = brand.business_type or shop.business_type
+    if detect_category_mismatch(shop_cat, photo_profile):
+        user_payload["category_mismatch"] = True
+        user_payload["grounding_note"] = (
+            "Photo category differs from shop category. Use neutral copy from request; "
+            "do not insert shop-category product words."
+        )
     user_prompt = json.dumps(user_payload, ensure_ascii=False)
 
     last_error: str | None = None
