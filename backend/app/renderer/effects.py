@@ -247,29 +247,39 @@ def draw_subtle_dot_pattern(
     dot_hex: str,
     *,
     spacing: int = 48,
-    opacity: int = 18,
+    opacity: int = 13,
     fade_box: tuple[int, int, int, int] | None = None,
+    fade_boxes: Sequence[tuple[int, int, int, int]] | None = None,
 ) -> None:
-    """Add a subtle 6-8% opacity dot grid, fading out smoothly behind fade_box."""
+    """Add a subtle ~5% opacity dot grid, hidden behind photo and text zones."""
     w, h = layer.size
     r, g, b = hex_to_rgb(dot_hex)
     d = ImageDraw.Draw(layer)
     rad = max(2, spacing // 12)
-    fx1, fy1, fx2, fy2 = fade_box if fade_box else (0, 0, 0, 0)
+    boxes = list(fade_boxes or [])
+    if fade_box is not None:
+        boxes.append(fade_box)
     margin = max(24, spacing)
 
     for y in range(spacing // 2, h, spacing):
         for x in range(spacing // 2, w, spacing):
             a = opacity
-            if fade_box:
-                if fx1 <= x <= fx2 and fy1 <= y <= fy2:
+            if boxes:
+                hidden = False
+                min_dist = float(margin)
+                for fx1, fy1, fx2, fy2 in boxes:
+                    if fx1 <= x <= fx2 and fy1 <= y <= fy2:
+                        hidden = True
+                        break
+                    dx = max(fx1 - x, 0, x - fx2)
+                    dy = max(fy1 - y, 0, y - fy2)
+                    dist = math.hypot(dx, dy)
+                    if dist < min_dist:
+                        min_dist = dist
+                if hidden:
                     continue
-                # Smooth fade in margin ring around fade_box
-                dx = max(fx1 - x, 0, x - fx2)
-                dy = max(fy1 - y, 0, y - fy2)
-                dist = math.hypot(dx, dy)
-                if dist < margin:
-                    a = int(round(opacity * (dist / margin)))
+                if min_dist < margin:
+                    a = int(round(opacity * (min_dist / margin)))
                     if a <= 1:
                         continue
             d.ellipse([(x - rad, y - rad), (x + rad, y + rad)], fill=(r, g, b, a))

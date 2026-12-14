@@ -471,35 +471,32 @@ def render_layered(
     )
     warnings: list[RenderWarning] = []
 
-    # Layer 1: Background (rich brand gradient + subtle 6-8% dot pattern faded behind photo)
+    # Layer 1: Background (deep saturated brand-primary gradient + ~5% dot pattern hidden behind photo & text)
+    if config.style.color_scheme == "default":
+        # Enforce strict 2-color palette (primary + single accent) so unrelated default green never leaks in
+        palette["accent"] = palette["secondary"]
     top_bg = palette[template.background_role]
-    bottom_bg = _darken_hex(top_bg, 0.58)
+    bottom_bg = _darken_hex(top_bg, 0.48)
     canvas = vertical_gradient(canvas_w, canvas_h, top_bg, bottom_bg)
 
-    photo_zone = template.zones.get(config.photo.zone)
-    fade_box: tuple[int, int, int, int] | None = None
-    if photo_zone is not None:
-        p_rect_preview = zone_to_rect(
-            photo_zone.x,
-            photo_zone.y,
-            photo_zone.width,
-            photo_zone.height,
-            canvas_w,
-            canvas_h,
-            enforce_safe_margin=False,
-        )
-        fade_box = (p_rect_preview.x1, p_rect_preview.y1, p_rect_preview.x2, p_rect_preview.y2)
+    fade_boxes: list[tuple[int, int, int, int]] = []
+    for zname, z in template.zones.items():
+        if zname.endswith("_top"):
+            continue
+        zr = zone_to_rect(z.x, z.y, z.width, z.height, canvas_w, canvas_h, enforce_safe_margin=False)
+        fade_boxes.append((zr.x1, zr.y1, zr.x2, zr.y2))
 
     draw_subtle_dot_pattern(
         canvas,
         compute_on_color(top_bg),
         spacing=max(48, canvas_w // 22),
-        opacity=17,
-        fade_box=fade_box,
+        opacity=13,
+        fade_boxes=fade_boxes,
     )
 
     occupied_rects: list[tuple[str, Rect]] = []
     focus_rect: Rect | None = None
+    photo_zone = template.zones.get(config.photo.zone)
 
     # Layer 2: Photo / Product Cutout
     if photo_zone is not None and photo_bytes:
@@ -878,13 +875,12 @@ def render_layered(
             is_headline = zone.name in ("headline", "headline_top")
             hl_color = None
             if is_headline and highlight_word:
-                accent_hex = palette["accent"]
+                accent_hex = palette["secondary"]
                 if contrast_ratio(accent_hex, bg_rgb) >= 3.0:
                     hl_color = accent_hex
-                elif contrast_ratio(palette["secondary"], bg_rgb) >= 3.0:
-                    hl_color = palette["secondary"]
-                else:
-                    hl_color, _, _ = ensure_wcag_aa(accent_hex, bg_rgb, palette, large_text=True)
+                elif contrast_ratio(palette["accent"], bg_rgb) >= 3.0:
+                    hl_color = palette["accent"]
+                # Otherwise keep headline one clean color (hl_color = None)
 
             fg_r, fg_g, fg_b = hex_to_rgb(chosen_fg)
             fg_lum = (0.299 * fg_r + 0.587 * fg_g + 0.114 * fg_b)
