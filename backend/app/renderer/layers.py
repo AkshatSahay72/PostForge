@@ -11,8 +11,10 @@ from app.renderer.colors import (
     resolve_palette,
 )
 from app.renderer.effects import (
+    build_background_layer,
     draw_diagonal_accent_band,
     draw_phone_icon,
+    draw_recipe_decorations,
     draw_ribbon,
     draw_starburst,
     draw_subtle_dot_pattern,
@@ -24,6 +26,7 @@ from app.renderer.effects import (
     soft_drop_shadow,
     vertical_gradient,
 )
+from app.renderer.recipes import TYPE_PAIRING_FONTS, build_template_from_recipe
 from app.renderer.layout import (
     SIZE_ORDER,
     Rect,
@@ -352,6 +355,8 @@ def _pick_non_colliding_zone_and_size(
 
     def _has_collision(r: Rect, z: ZoneSpec) -> str | None:
         for occ_name, occ_rect in occupied_rects:
+            if z.overlaps_photo and occ_name == "photo_main":
+                continue
             if r.intersects(occ_rect):
                 return f"overlaps '{occ_name}'"
         if z.overlaps_photo and focus_rect is not None and r.intersects(focus_rect):
@@ -464,6 +469,12 @@ def render_layered(
     scale = 2
     canvas_w, canvas_h = out_w * scale, out_h * scale
 
+    recipe = getattr(config, "recipe", None)
+    if recipe is not None:
+        template = build_template_from_recipe(recipe, aspect=aspect)
+        hl_font, _ = TYPE_PAIRING_FONTS.get(recipe.type_pairing, (brand.font_choice, "NotoSans"))
+        brand = brand.model_copy(update={"font_choice": hl_font})
+
     palette = _blend_palette_with_profile(
         resolve_palette(brand, config.style.color_scheme),
         photo_profile,
@@ -471,13 +482,10 @@ def render_layered(
     )
     warnings: list[RenderWarning] = []
 
-    # Layer 1: Background (deep saturated brand-primary gradient + ~5% dot pattern hidden behind photo & text)
+    # Layer 1: Background
     if config.style.color_scheme == "default":
-        # Enforce strict 2-color palette (primary + single accent) so unrelated default green never leaks in
         palette["accent"] = palette["secondary"]
     top_bg = palette[template.background_role]
-    bottom_bg = _darken_hex(top_bg, 0.48)
-    canvas = vertical_gradient(canvas_w, canvas_h, top_bg, bottom_bg)
 
     fade_boxes: list[tuple[int, int, int, int]] = []
     for zname, z in template.zones.items():
@@ -486,13 +494,27 @@ def render_layered(
         zr = zone_to_rect(z.x, z.y, z.width, z.height, canvas_w, canvas_h, enforce_safe_margin=False)
         fade_boxes.append((zr.x1, zr.y1, zr.x2, zr.y2))
 
-    draw_subtle_dot_pattern(
-        canvas,
-        compute_on_color(top_bg),
-        spacing=max(48, canvas_w // 22),
-        opacity=13,
-        fade_boxes=fade_boxes,
-    )
+    if recipe is not None:
+        canvas = build_background_layer(
+            canvas_w,
+            canvas_h,
+            recipe.background_style,
+            top_bg,
+            palette["secondary"],
+            photo_bytes=photo_bytes,
+            fade_boxes=fade_boxes,
+            seed=recipe.seed,
+        )
+    else:
+        bottom_bg = _darken_hex(top_bg, 0.48)
+        canvas = vertical_gradient(canvas_w, canvas_h, top_bg, bottom_bg)
+        draw_subtle_dot_pattern(
+            canvas,
+            compute_on_color(top_bg),
+            spacing=max(48, canvas_w // 22),
+            opacity=13,
+            fade_boxes=fade_boxes,
+        )
 
     occupied_rects: list[tuple[str, Rect]] = []
     focus_rect: Rect | None = None
@@ -509,7 +531,7 @@ def render_layered(
             canvas_h,
             enforce_safe_margin=False,
         )
-        is_full_bleed = photo_zone.width >= 0.99 and photo_zone.height >= 0.99
+        is_full_bleed = photo_zone.width >= 0.99 and photo_zone.height >= 0.85
         effective_focus = _effective_focus(config.photo.focus, photo_profile)
         _place_photo_layer(
             canvas,
@@ -525,6 +547,16 @@ def render_layered(
         focus_rect = compute_focus_rect(photo_rect, effective_focus.x, effective_focus.y)
         if not is_full_bleed:
             occupied_rects.append(("photo_main", photo_rect))
+            if recipe is not None and recipe.layout_family == "polaroid_card":
+                pad_p = max(16, canvas_w // 60)
+                pad_b = max(36, canvas_h // 32)
+                frame_box = (photo_rect.x1 - pad_p, photo_rect.y1 - pad_p, photo_rect.x2 + pad_p, photo_rect.y2 + pad_b)
+                canvas.alpha_composite(
+                    soft_drop_shadow(canvas.size, frame_box, radius=14, blur_radius=24, opacity=130)
+                )
+                pol = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+                ImageDraw.Draw(pol).rounded_rectangle(frame_box, radius=14, fill=(252, 250, 246, 255))
+                canvas.alpha_composite(pol)
 
         # Layer 3: Gradient Scrim (ensures text sits directly on photo/background without flat boxes)
         if config.style.overlay != "none":
@@ -553,7 +585,7 @@ def render_layered(
     # Layer 4: Decorative Shapes (diagonal accent band in reserved 0.56..0.595 gap + footer strip)
     deco_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     band_rect: Rect | None = None
-    if template.slug in ("new_stock", "new_stock_v1"):
+    if template.slug in ("new_stock", "new_stock_v1", "diagonal_split"):
         bx1, by1, bx2, by2 = draw_diagonal_accent_band(
             deco_layer, palette["secondary"], y_ratio=0.568, thickness_ratio=0.016, skew_ratio=0.006, opacity=215
         )
@@ -941,6 +973,24 @@ def render_layered(
 
         canvas.alpha_composite(text_layer)
         occupied_rects.append((zone.name, rect))
+
+    if recipe is not None and recipe.decorations_enabled and recipe.decoration_set:
+        p_box = None
+        h_box = None
+        for nm, r_occ in occupied_rects:
+            if nm == "photo_main":
+                p_box = (r_occ.x1, r_occ.y1, r_occ.x2, r_occ.y2)
+            elif nm in ("headline", "headline_top"):
+                h_box = (r_occ.x1, r_occ.y1, r_occ.x2, r_occ.y2)
+        draw_recipe_decorations(
+            canvas,
+            recipe.decoration_set,
+            palette["secondary"],
+            palette["on_secondary"],
+            photo_box=p_box,
+            headline_box=h_box,
+            seed=recipe.seed,
+        )
 
     # Layer 9: Shop Logo (top-left) or styled Shop Name text mark if no logo
     if "logo" in template.zones:

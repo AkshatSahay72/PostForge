@@ -1,3 +1,4 @@
+import io
 import math
 from typing import Sequence
 
@@ -438,3 +439,145 @@ def draw_phone_icon(
         (ix1, iy1 + (iy2 - iy1) // 2),
     ]
     d.polygon(pts, fill=(ir, ig, ib, 255))
+
+
+def build_background_layer(
+    width: int,
+    height: int,
+    style: str,
+    primary_hex: str,
+    secondary_hex: str,
+    *,
+    photo_bytes: bytes | None = None,
+    fade_boxes: Sequence[tuple[int, int, int, int]] = (),
+    seed: int = 42,
+) -> Image.Image:
+    """Render one of the 6 recipe background styles deterministically."""
+    import random
+    import numpy as np
+
+    rng = random.Random(seed)
+    pr, pg, pb = hex_to_rgb(primary_hex)
+    sr, sg, sb = hex_to_rgb(secondary_hex)
+
+    def _darken(hex_c: str, f: float) -> str:
+        r, g, b = hex_to_rgb(hex_c)
+        return f"#{int(r * f):02X}{int(g * f):02X}{int(b * f):02X}"
+
+    if style == "solid":
+        return Image.new("RGBA", (width, height), (pr, pg, pb, 255))
+
+    if style == "blurred_photo" and photo_bytes:
+        try:
+            with Image.open(io.BytesIO(photo_bytes)) as raw:
+                ambient = ImageOps.fit(ImageOps.exif_transpose(raw).convert("RGB"), (width, height), Image.Resampling.BILINEAR)
+                ambient = ambient.filter(ImageFilter.GaussianBlur(radius=max(24, width // 45)))
+                tint = Image.new("RGBA", (width, height), (pr, pg, pb, 165))
+                return Image.alpha_composite(ambient.convert("RGBA"), tint)
+        except Exception:
+            pass
+
+    if style == "paper_grain":
+        base = vertical_gradient(width, height, primary_hex, _darken(primary_hex, 0.72))
+        # Low-cost deterministic grain texture (upsampled 4x for speed & organic feel)
+        gw, gh = max(64, width // 6), max(64, height // 6)
+        np_rng = np.random.default_rng(seed)
+        noise = np_rng.integers(-14, 15, size=(gh, gw, 1), dtype=np.int16)
+        alpha = np.full((gh, gw, 1), 22, dtype=np.uint8)
+        rgb_grain = np.clip(128 + noise, 0, 255).astype(np.uint8)
+        rgb_3 = np.repeat(rgb_grain, 3, axis=2)
+        rgba_arr = np.concatenate([rgb_3, alpha], axis=2)
+        grain_img = Image.fromarray(rgba_arr).resize((width, height), Image.Resampling.BILINEAR)
+        return Image.alpha_composite(base, grain_img)
+
+    if style == "geometric_shapes":
+        base = vertical_gradient(width, height, primary_hex, _darken(primary_hex, 0.56))
+        geo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(geo)
+        # Subtle translucent circle + angled polygon away from center
+        c1 = (int(width * rng.uniform(0.72, 0.92)), int(height * rng.uniform(0.08, 0.25)))
+        r1 = int(min(width, height) * rng.uniform(0.18, 0.28))
+        gd.ellipse([(c1[0] - r1, c1[1] - r1), (c1[0] + r1, c1[1] + r1)], fill=(sr, sg, sb, 28))
+        c2 = (int(width * rng.uniform(0.05, 0.22)), int(height * rng.uniform(0.62, 0.82)))
+        r2 = int(min(width, height) * rng.uniform(0.14, 0.22))
+        gd.ellipse([(c2[0] - r2, c2[1] - r2), (c2[0] + r2, c2[1] + r2)], fill=(255, 255, 255, 16))
+        return Image.alpha_composite(base, geo)
+
+    # "gradient" or "soft_pattern"
+    base = vertical_gradient(width, height, primary_hex, _darken(primary_hex, 0.52))
+    if style == "soft_pattern":
+        lum = 0.299 * pr + 0.587 * pg + 0.114 * pb
+        dot_hex = "#FFFFFF" if lum < 140 else "#0F172A"
+        draw_subtle_dot_pattern(
+            base,
+            dot_hex,
+            spacing=max(48, width // 22),
+            opacity=13,
+            fade_boxes=fade_boxes,
+        )
+    return base
+
+
+def draw_recipe_decorations(
+    canvas: Image.Image,
+    decorations: Sequence[str],
+    accent_hex: str,
+    on_accent_hex: str,
+    *,
+    photo_box: tuple[int, int, int, int] | None = None,
+    headline_box: tuple[int, int, int, int] | None = None,
+    seed: int = 42,
+) -> None:
+    """Draw up to 2 deterministic seeded decorations without overlapping text."""
+    import random
+
+    if not decorations:
+        return
+    rng = random.Random(seed)
+    w, h = canvas.size
+    ar, ag, ab = hex_to_rgb(accent_hex)
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    for deco in list(decorations)[:2]:
+        if deco == "circles":
+            cx = int(w * rng.uniform(0.80, 0.94))
+            cy = int(h * rng.uniform(0.12, 0.22))
+            rad = max(24, int(min(w, h) * 0.06))
+            d.ellipse([(cx - rad, cy - rad), (cx + rad, cy + rad)], outline=(ar, ag, ab, 140), width=max(3, w // 220))
+        elif deco == "corner_frames" and photo_box:
+            px1, py1, px2, py2 = photo_box
+            arm = max(20, min(px2 - px1, py2 - py1) // 8)
+            pad = max(8, w // 120)
+            lw = max(4, w // 220)
+            # Top-left & bottom-right L-brackets
+            d.line([(px1 - pad, py1 - pad + arm), (px1 - pad, py1 - pad), (px1 - pad + arm, py1 - pad)], fill=(ar, ag, ab, 220), width=lw)
+            d.line([(px2 + pad - arm, py2 + pad), (px2 + pad, py2 + pad), (px2 + pad, py2 + pad - arm)], fill=(ar, ag, ab, 220), width=lw)
+        elif deco == "tape" and photo_box:
+            px1, py1, px2, py2 = photo_box
+            tw = max(48, (px2 - px1) // 5)
+            th = max(18, tw // 3)
+            tx = (px1 + px2) // 2 - tw // 2 + rng.randint(-12, 12)
+            ty = max(4, py1 - th // 2)
+            d.rounded_rectangle([(tx, ty), (tx + tw, ty + th)], radius=4, fill=(248, 250, 252, 185))
+        elif deco == "underline_swipe" and headline_box:
+            hx1, hy1, hx2, hy2 = headline_box
+            uw = int((hx2 - hx1) * 0.35)
+            ux1 = hx1 + (hx2 - hx1 - uw) // 2
+            uy = min(h - 10, hy2 + max(4, h // 180))
+            d.rounded_rectangle([(ux1, uy), (ux1 + uw, uy + max(6, h // 160))], radius=4, fill=(ar, ag, ab, 230))
+        elif deco == "sparkles":
+            for _ in range(3):
+                sx = int(w * rng.uniform(0.08, 0.92))
+                sy = int(h * rng.uniform(0.11, 0.24))
+                sr_sz = max(10, w // 70)
+                d.line([(sx - sr_sz, sy), (sx + sr_sz, sy)], fill=(ar, ag, ab, 210), width=max(2, w // 320))
+                d.line([(sx, sy - sr_sz), (sx, sy + sr_sz)], fill=(ar, ag, ab, 210), width=max(2, w // 320))
+        elif deco == "sticker_badge" and photo_box:
+            px1, py1, px2, py2 = photo_box
+            r_dot = max(16, w // 48)
+            cx = min(w - r_dot - 8, px2 - r_dot)
+            cy = max(r_dot + 8, py1 + r_dot)
+            d.ellipse([(cx - r_dot, cy - r_dot), (cx + r_dot, cy + r_dot)], fill=(ar, ag, ab, 235))
+
+    canvas.alpha_composite(layer)

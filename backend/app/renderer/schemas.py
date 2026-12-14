@@ -17,6 +17,68 @@ ColorRole = Literal[
 AspectRatio = Literal["1:1", "4:5"]
 QualityMode = Literal["preview", "final"]
 
+LayoutFamily = Literal[
+    "full_bleed_bottom",
+    "split_left",
+    "split_right",
+    "centered_hero",
+    "diagonal_split",
+    "polaroid_card",
+    "big_type_poster",
+    "minimal_editorial",
+    "badge_sticker",
+]
+PaletteStrategy = Literal[
+    "analogous",
+    "complementary",
+    "triadic",
+    "monochrome",
+    "logo_mix",
+    "photo_only",
+    "logo_only",
+]
+BackgroundStyle = Literal[
+    "solid",
+    "gradient",
+    "blurred_photo",
+    "soft_pattern",
+    "paper_grain",
+    "geometric_shapes",
+]
+TypePairing = Literal[
+    "bold_display",
+    "elegant_editorial",
+    "condensed_poster",
+    "rounded_friendly",
+    "handwritten_accent",
+]
+DecorationType = Literal[
+    "ribbon",
+    "starburst",
+    "underline_swipe",
+    "circles",
+    "corner_frames",
+    "tape",
+    "sparkles",
+    "sticker_badge",
+]
+Alignment = Literal["left", "center", "right"]
+
+
+class RecipeSpec(BaseModel):
+    """Composable design recipe (schema_version 3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    layout_family: LayoutFamily = "centered_hero"
+    palette_strategy: PaletteStrategy = "complementary"
+    background_style: BackgroundStyle = "gradient"
+    type_pairing: TypePairing = "bold_display"
+    decoration_set: list[DecorationType] = Field(default_factory=list, max_length=2)
+    alignment: Alignment = "center"
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    decorations_enabled: bool = True
+
 
 class FocusPoint(BaseModel):
     """Normalized focus point inside the photo (0..1)."""
@@ -83,6 +145,7 @@ class RenderConfig(BaseModel):
     # v1 legacy texts list (kept for backward compatibility with saved v1 configs)
     texts: list[TextItemConfig] = Field(default_factory=list)
     style: StyleConfig = Field(default_factory=StyleConfig)
+    recipe: RecipeSpec | None = None
 
     @field_validator("headline")
     @classmethod
