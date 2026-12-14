@@ -111,6 +111,101 @@ def _extract_slot_texts(config: RenderConfig, brand: BrandSpec) -> list[TextItem
     return items
 
 
+def _would_cover_clip_subject(
+    src_w: int,
+    src_h: int,
+    target_w: int,
+    target_h: int,
+    focus: FocusPoint,
+    bbox: tuple[float, float, float, float],
+) -> bool:
+    """Return True if cover-cropping would slice off any part of the subject bounding box."""
+    if src_w <= 0 or src_h <= 0 or target_w <= 0 or target_h <= 0:
+        return False
+    bx, by, bw, bh = bbox
+    target_ratio = target_w / target_h
+    src_ratio = src_w / src_h
+    eps = 0.015
+    if src_ratio > target_ratio * 1.02:
+        crop_w = max(1, int(round(src_h * target_ratio)))
+        crop_x = int(round(focus.x * (src_w - crop_w)))
+        vis_x1 = crop_x / src_w
+        vis_x2 = (crop_x + crop_w) / src_w
+        return (bx + eps < vis_x1) or (bx + bw - eps > vis_x2)
+    if target_ratio > src_ratio * 1.02:
+        crop_h = max(1, int(round(src_w / target_ratio)))
+        crop_y = int(round(focus.y * (src_h - crop_h)))
+        vis_y1 = crop_y / src_h
+        vis_y2 = (crop_y + crop_h) / src_h
+        return (by + eps < vis_y1) or (by + bh - eps > vis_y2)
+    return False
+
+
+def _quick_subject_bbox(img: Image.Image) -> tuple[float, float, float, float]:
+    """Fast fallback bbox detection for plain/studio backgrounds when PhotoProfile is absent."""
+    import numpy as np
+
+    small = img.resize((160, 160), Image.Resampling.BILINEAR).convert("RGB")
+    arr = np.asarray(small, dtype=np.float32)
+    border = np.concatenate([arr[0, :, :], arr[-1, :, :], arr[:, 0, :], arr[:, -1, :]], axis=0)
+    bg = np.median(border, axis=0)
+    dist = np.linalg.norm(arr - bg, axis=2)
+    fg = dist > 26.0
+    ys, xs = np.where(fg)
+    if len(xs) < 160 * 160 * 0.04:
+        return (0.1, 0.1, 0.8, 0.8)
+    x1, x2 = float(xs.min()) / 160.0, float(xs.max() + 1) / 160.0
+    y1, y2 = float(ys.min()) / 160.0, float(ys.max() + 1) / 160.0
+    return (x1, y1, max(0.05, x2 - x1), max(0.05, y2 - y1))
+
+
+def _try_studio_white_bg_cutout(img: Image.Image) -> bytes | None:
+    """For plain white/near-white studio backgrounds, flood-fill background to transparent with smooth edges."""
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(img.convert("RGB"))
+    h, w = rgb.shape[:2]
+    if h < 32 or w < 32:
+        return None
+    strip = max(4, min(h, w) // 40)
+    borders = np.concatenate(
+        [
+            rgb[:strip, :, :].reshape(-1, 3),
+            rgb[-strip:, :, :].reshape(-1, 3),
+            rgb[:, :strip, :].reshape(-1, 3),
+            rgb[:, -strip:, :].reshape(-1, 3),
+        ],
+        axis=0,
+    ).astype(np.float32)
+    bg_mean = borders.mean(axis=0)
+    bg_std = float(borders.std())
+    if float(bg_mean.min()) < 225.0 or bg_std > 22.0:
+        return None
+
+    # Flood-fill connected near-white background from corners so white labels inside product stay opaque
+    bg_mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    tol = (24, 24, 24)
+    flags = 4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY
+    work = rgb.copy()
+    for sx, sy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if np.linalg.norm(work[sy, sx].astype(np.float32) - bg_mean) <= 36.0 and bg_mask[sy + 1, sx + 1] == 0:
+            cv2.floodFill(work, bg_mask, (sx, sy), (0, 0, 0), tol, tol, flags)
+
+    outer_bg = bg_mask[1:-1, 1:-1] > 0
+    fg_pct = 1.0 - (float(outer_bg.sum()) / float(h * w))
+    if fg_pct < 0.08 or fg_pct > 0.94:
+        return None
+
+    alpha = np.where(outer_bg, 0, 255).astype(np.uint8)
+    alpha_img = Image.fromarray(alpha).filter(ImageFilter.GaussianBlur(radius=1.2))
+    rgba = img.convert("RGBA")
+    rgba.putalpha(alpha_img)
+    buf = io.BytesIO()
+    rgba.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _place_photo_layer(
     canvas: Image.Image,
     photo_bytes: bytes,
@@ -121,8 +216,15 @@ def _place_photo_layer(
     *,
     is_full_bleed: bool,
     cutout_bytes: bytes | None = None,
+    photo_profile: PhotoProfile | None = None,
 ) -> None:
     """Layer 2: Place either a product cutout with spotlight/shadow/glow or a real photo."""
+    if cutout_bytes is None and not is_full_bleed:
+        with Image.open(io.BytesIO(photo_bytes)) as raw_check:
+            studio_cutout = _try_studio_white_bg_cutout(ImageOps.exif_transpose(raw_check))
+            if studio_cutout is not None:
+                cutout_bytes = studio_cutout
+
     if cutout_bytes:
         with Image.open(io.BytesIO(cutout_bytes)) as raw_cutout:
             cutout = ImageOps.exif_transpose(raw_cutout).convert("RGBA")
@@ -155,7 +257,17 @@ def _place_photo_layer(
         img = ImageOps.exif_transpose(raw_img).convert("RGB")
         target_w, target_h = rect.width, rect.height
 
-        if fit == "contain" and not is_full_bleed:
+        effective_fit = fit
+        if effective_fit == "cover" and not is_full_bleed:
+            if photo_profile is not None:
+                sb = photo_profile.subject_bbox
+                bbox = (sb.x, sb.y, sb.w, sb.h)
+            else:
+                bbox = _quick_subject_bbox(img)
+            if _would_cover_clip_subject(img.width, img.height, target_w, target_h, focus, bbox):
+                effective_fit = "contain"
+
+        if effective_fit == "contain" and not is_full_bleed:
             # Blurred, darkened copy as ambient fill so there are never flat empty bars
             ambient = ImageOps.fit(img, (target_w, target_h), Image.Resampling.LANCZOS)
             ambient = ambient.filter(ImageFilter.GaussianBlur(radius=28))
@@ -411,6 +523,7 @@ def render_layered(
             palette,
             is_full_bleed=is_full_bleed,
             cutout_bytes=cutout_bytes,
+            photo_profile=photo_profile,
         )
         focus_rect = compute_focus_rect(photo_rect, effective_focus.x, effective_focus.y)
 
