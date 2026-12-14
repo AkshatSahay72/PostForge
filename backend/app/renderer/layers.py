@@ -1,0 +1,634 @@
+import io
+
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+from app.renderer.colors import (
+    RGB,
+    compute_on_color,
+    ensure_wcag_aa,
+    hex_to_rgb,
+    resolve_palette,
+)
+from app.renderer.effects import (
+    draw_diagonal_accent_band,
+    draw_ribbon,
+    draw_starburst,
+    draw_subtle_dot_pattern,
+    draw_text_line_with_effects,
+    gradient_scrim,
+    outer_glow,
+    radial_spotlight,
+    rounded_rect_mask,
+    soft_drop_shadow,
+    vertical_gradient,
+)
+from app.renderer.layout import (
+    SIZE_ORDER,
+    Rect,
+    compute_focus_rect,
+    fit_text_in_box,
+    zone_to_rect,
+)
+from app.renderer.schemas import (
+    AspectRatio,
+    BrandSpec,
+    FocusPoint,
+    LanguageCode,
+    QualityMode,
+    RenderConfig,
+    RenderResult,
+    RenderWarning,
+    TemplateSpec,
+    TextItemConfig,
+    TextSize,
+    ZoneSpec,
+)
+
+# Safe margin: 60px on 1080px canvas (~5.55%)
+SAFE_MARGIN_NORM = 60.0 / 1080.0
+
+
+def _target_dimensions(quality: QualityMode, aspect: AspectRatio) -> tuple[int, int]:
+    if quality == "preview":
+        return (540, 540) if aspect == "1:1" else (540, 675)
+    return (1080, 1080) if aspect == "1:1" else (1080, 1350)
+
+
+def _darken_hex(hex_color: str, factor: float = 0.65) -> str:
+    r, g, b = hex_to_rgb(hex_color)
+    return f"#{int(r * factor):02X}{int(g * factor):02X}{int(b * factor):02X}"
+
+
+def _sample_region_rgb(canvas: Image.Image, rect: Rect) -> RGB:
+    x1 = max(0, min(canvas.width - 1, rect.x1))
+    y1 = max(0, min(canvas.height - 1, rect.y1))
+    x2 = max(x1 + 1, min(canvas.width, rect.x2))
+    y2 = max(y1 + 1, min(canvas.height, rect.y2))
+    cropped = canvas.crop((x1, y1, x2, y2)).convert("RGB")
+    small = cropped.resize((1, 1), Image.Resampling.BOX)
+    px = small.getpixel((0, 0))
+    return (int(px[0]), int(px[1]), int(px[2]))
+
+
+def _extract_slot_texts(config: RenderConfig, brand: BrandSpec) -> list[TextItemConfig]:
+    """Build unified TextItemConfig list from either v2 structured fields or v1 texts."""
+    if config.texts:
+        return list(config.texts)
+
+    lang: LanguageCode = "en"
+    raw_lang = getattr(config, "language", "en")
+    if raw_lang in ("en", "hi", "pa"):
+        lang = raw_lang  # type: ignore[assignment]
+
+    items: list[TextItemConfig] = []
+    badge = getattr(config, "badge_text", None)
+    if badge:
+        items.append(TextItemConfig(zone="badge", text=badge, size="small", language=lang))
+
+    price = getattr(config, "price", None)
+    if price:
+        items.append(TextItemConfig(zone="price", text=price, size="xlarge", language=lang))
+
+    headline = getattr(config, "headline", None)
+    if headline:
+        items.append(TextItemConfig(zone="headline", text=headline, size="xlarge", language=lang))
+
+    subline = getattr(config, "subline", None)
+    if subline:
+        items.append(TextItemConfig(zone="subtext", text=subline, size="medium", language=lang))
+
+    cta = getattr(config, "cta", None)
+    footer_parts = [p for p in (cta, brand.phone, brand.address) if p]
+    if footer_parts:
+        items.append(
+            TextItemConfig(zone="footer", text="  •  ".join(footer_parts), size="small", language=lang)
+        )
+    return items
+
+
+def _place_photo_layer(
+    canvas: Image.Image,
+    photo_bytes: bytes,
+    rect: Rect,
+    fit: str,
+    focus: FocusPoint,
+    palette: dict[str, str],
+    *,
+    is_full_bleed: bool,
+    cutout_bytes: bytes | None = None,
+) -> None:
+    """Layer 2: Place either a product cutout with spotlight/shadow/glow or a real photo."""
+    if cutout_bytes:
+        with Image.open(io.BytesIO(cutout_bytes)) as raw_cutout:
+            cutout = ImageOps.exif_transpose(raw_cutout).convert("RGBA")
+            contained = ImageOps.contain(cutout, (rect.width, rect.height), Image.Resampling.LANCZOS)
+            ox = rect.x1 + (rect.width - contained.width) // 2
+            oy = rect.y1 + (rect.height - contained.height) // 2
+            box = (ox, oy, ox + contained.width, oy + contained.height)
+            mask = contained.split()[3]
+
+            # Radial spotlight behind product
+            spot = radial_spotlight(
+                canvas.width,
+                canvas.height,
+                (ox + contained.width // 2, oy + contained.height // 2),
+                int(max(rect.width, rect.height) * 0.65),
+                palette["secondary"],
+                opacity=95,
+            )
+            canvas.alpha_composite(spot)
+            glow = outer_glow(canvas.size, box, palette["secondary"], mask=mask, blur_radius=36, opacity=115)
+            canvas.alpha_composite(glow)
+            shadow = soft_drop_shadow(
+                canvas.size, box, mask=mask, offset=(0, max(12, canvas.height // 90)), blur_radius=28, opacity=125
+            )
+            canvas.alpha_composite(shadow)
+            canvas.paste(contained, (ox, oy), contained)
+            return
+
+    with Image.open(io.BytesIO(photo_bytes)) as raw_img:
+        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        target_w, target_h = rect.width, rect.height
+
+        if fit == "contain" and not is_full_bleed:
+            # Blurred, darkened copy as ambient fill so there are never flat empty bars
+            ambient = ImageOps.fit(img, (target_w, target_h), Image.Resampling.LANCZOS)
+            ambient = ambient.filter(ImageFilter.GaussianBlur(radius=28))
+            dark_tint = Image.new("RGBA", (target_w, target_h), (*hex_to_rgb(palette["primary"]), 110))
+            prepared = Image.alpha_composite(ambient.convert("RGBA"), dark_tint)
+            contained = ImageOps.contain(img, (target_w, target_h), Image.Resampling.LANCZOS).convert("RGBA")
+            ox = (target_w - contained.width) // 2
+            oy = (target_h - contained.height) // 2
+            prepared.paste(contained, (ox, oy), contained)
+        else:
+            src_w, src_h = img.size
+            target_ratio = target_w / target_h
+            src_ratio = src_w / src_h
+            if src_ratio > target_ratio:
+                crop_h = src_h
+                crop_w = max(1, int(round(src_h * target_ratio)))
+                crop_x = int(round(focus.x * (src_w - crop_w)))
+                crop_y = 0
+            else:
+                crop_w = src_w
+                crop_h = max(1, int(round(src_w / target_ratio)))
+                crop_x = 0
+                crop_y = int(round(focus.y * (src_h - crop_h)))
+            cropped = img.crop((crop_x, crop_y, crop_x + crop_w, crop_y + crop_h))
+            prepared = cropped.resize((target_w, target_h), Image.Resampling.LANCZOS).convert("RGBA")
+
+        if is_full_bleed:
+            canvas.paste(prepared, (rect.x1, rect.y1), prepared)
+            return
+
+        radius = max(24, int(round(min(target_w, target_h) * 0.04)))
+        spot = radial_spotlight(
+            canvas.width,
+            canvas.height,
+            (rect.x1 + rect.width // 2, rect.y1 + rect.height // 2),
+            int(max(rect.width, rect.height) * 0.72),
+            palette["secondary"],
+            opacity=75,
+        )
+        canvas.alpha_composite(spot)
+        shadow = soft_drop_shadow(
+            canvas.size,
+            (rect.x1, rect.y1, rect.x2, rect.y2),
+            radius=radius,
+            offset=(0, max(10, canvas.height // 100)),
+            blur_radius=28,
+            opacity=125,
+        )
+        canvas.alpha_composite(shadow)
+
+        mask = rounded_rect_mask(target_w, target_h, radius)
+        canvas.paste(prepared, (rect.x1, rect.y1), mask)
+        border_draw = ImageDraw.Draw(canvas)
+        border_draw.rounded_rectangle(
+            [(rect.x1, rect.y1), (rect.x2, rect.y2)],
+            radius=radius,
+            outline=(*hex_to_rgb(palette["secondary"]), 165),
+            width=max(3, canvas.width // 360),
+        )
+
+
+def _pick_non_colliding_zone_and_size(
+    item: TextItemConfig,
+    zone: ZoneSpec,
+    template: TemplateSpec,
+    occupied_rects: list[tuple[str, Rect]],
+    focus_rect: Rect | None,
+    canvas_w: int,
+    canvas_h: int,
+) -> tuple[ZoneSpec, Rect, TextSize, list[RenderWarning]]:
+    warnings: list[RenderWarning] = []
+    candidate_zone = zone
+    rect = zone_to_rect(
+        candidate_zone.x,
+        candidate_zone.y,
+        candidate_zone.width,
+        candidate_zone.height,
+        canvas_w,
+        canvas_h,
+        enforce_safe_margin=(candidate_zone.name != "footer"),
+    )
+
+    def _has_collision(r: Rect, z: ZoneSpec) -> str | None:
+        for occ_name, occ_rect in occupied_rects:
+            if r.intersects(occ_rect):
+                return f"overlaps '{occ_name}'"
+        if z.overlaps_photo and focus_rect is not None and r.intersects(focus_rect):
+            return "overlaps photo focus region"
+        return None
+
+    reason = _has_collision(rect, candidate_zone)
+    if reason and candidate_zone.fallback_zone and candidate_zone.fallback_zone in template.zones:
+        fb_zone = template.zones[candidate_zone.fallback_zone]
+        fb_rect = zone_to_rect(
+            fb_zone.x,
+            fb_zone.y,
+            fb_zone.width,
+            fb_zone.height,
+            canvas_w,
+            canvas_h,
+            enforce_safe_margin=True,
+        )
+        if _has_collision(fb_rect, fb_zone) is None:
+            warnings.append(
+                RenderWarning(
+                    code="fallback_zone_used",
+                    zone=zone.name,
+                    message=f"Moved '{zone.name}' to '{fb_zone.name}' because it {reason}.",
+                )
+            )
+            return fb_zone, fb_rect, item.size, warnings
+
+    chosen_size = item.size
+    if chosen_size not in candidate_zone.allowed_sizes and candidate_zone.allowed_sizes:
+        chosen_size = candidate_zone.allowed_sizes[-1]
+
+    if reason:
+        idx = SIZE_ORDER.index(chosen_size)
+        if idx > 0 and SIZE_ORDER[idx - 1] in candidate_zone.allowed_sizes:
+            chosen_size = SIZE_ORDER[idx - 1]
+        warnings.append(
+            RenderWarning(
+                code="collision",
+                zone=candidate_zone.name,
+                message=f"Zone '{candidate_zone.name}' {reason}.",
+            )
+        )
+
+    return candidate_zone, rect, chosen_size, warnings
+
+
+def render_layered(
+    config: RenderConfig,
+    template: TemplateSpec,
+    brand: BrandSpec,
+    photo_bytes: bytes,
+    quality: QualityMode = "final",
+    *,
+    logo_bytes: bytes | None = None,
+    aspect: AspectRatio = "1:1",
+    cutout_bytes: bytes | None = None,
+) -> RenderResult:
+    """Pure layered Pillow renderer with 2x internal supersampling + LANCZOS downsample."""
+    out_w, out_h = _target_dimensions(quality, aspect)
+    scale = 2
+    canvas_w, canvas_h = out_w * scale, out_h * scale
+
+    palette = resolve_palette(brand, config.style.color_scheme)
+    warnings: list[RenderWarning] = []
+
+    # Layer 1: Background (rich brand gradient + subtle geometric dot pattern)
+    top_bg = palette[template.background_role]
+    bottom_bg = _darken_hex(top_bg, 0.58)
+    canvas = vertical_gradient(canvas_w, canvas_h, top_bg, bottom_bg)
+    draw_subtle_dot_pattern(
+        canvas,
+        compute_on_color(top_bg),
+        spacing=max(48, canvas_w // 22),
+        opacity=18,
+    )
+
+    occupied_rects: list[tuple[str, Rect]] = []
+    focus_rect: Rect | None = None
+
+    # Layer 2: Photo / Product Cutout
+    photo_zone = template.zones.get(config.photo.zone)
+    if photo_zone is not None and photo_bytes:
+        photo_rect = zone_to_rect(
+            photo_zone.x,
+            photo_zone.y,
+            photo_zone.width,
+            photo_zone.height,
+            canvas_w,
+            canvas_h,
+            enforce_safe_margin=False,
+        )
+        is_full_bleed = photo_zone.width >= 0.99 and photo_zone.height >= 0.99
+        _place_photo_layer(
+            canvas,
+            photo_bytes,
+            photo_rect,
+            config.photo.fit,
+            config.photo.focus,
+            palette,
+            is_full_bleed=is_full_bleed,
+            cutout_bytes=cutout_bytes,
+        )
+        focus_rect = compute_focus_rect(photo_rect, config.photo.focus.x, config.photo.focus.y)
+
+        # Layer 3: Gradient Scrim (ensures text sits directly on photo/background without flat boxes)
+        if config.style.overlay != "none":
+            scrim_start = 0.36 if config.style.overlay == "gradient_bottom" else 0.52
+            scrim_alpha = 232 if config.style.overlay == "gradient_bottom" else 242
+            scrim = gradient_scrim(
+                canvas_w,
+                canvas_h,
+                _darken_hex(palette["primary"], 0.75),
+                start_ratio=scrim_start,
+                end_ratio=0.92,
+                max_alpha=scrim_alpha,
+            )
+            canvas.alpha_composite(scrim)
+    elif config.photo.zone in template.zones and photo_zone is not None:
+        pass
+    elif config.photo.zone != "none":
+        warnings.append(
+            RenderWarning(
+                code="unknown_zone",
+                zone=config.photo.zone,
+                message=f"Photo zone '{config.photo.zone}' not found in template '{template.slug}'.",
+            )
+        )
+
+    # Layer 4: Decorative Shapes (diagonal accent band + subtle top/footer bands)
+    deco_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    if template.slug in ("new_stock", "new_stock_v1"):
+        draw_diagonal_accent_band(deco_layer, palette["secondary"], y_ratio=0.60, thickness_ratio=0.022, opacity=210)
+    if "footer" in template.zones:
+        fz = template.zones["footer"]
+        f_rect = zone_to_rect(fz.x, fz.y, fz.width, fz.height, canvas_w, canvas_h, enforce_safe_margin=False)
+        ImageDraw.Draw(deco_layer).rectangle(
+            [(0, f_rect.y1), (canvas_w, canvas_h)],
+            fill=(*hex_to_rgb(palette["primary"]), 242),
+        )
+        # Crisp top accent rule on footer strip
+        ImageDraw.Draw(deco_layer).rectangle(
+            [(0, f_rect.y1), (canvas_w, f_rect.y1 + max(4, canvas_h // 260))],
+            fill=(*hex_to_rgb(palette["secondary"]), 255),
+        )
+    canvas.alpha_composite(deco_layer)
+
+    # Layers 5-8: Badge/Ribbon/Starburst -> Headline -> Subline -> Footer/CTA
+    slot_items = _extract_slot_texts(config, brand)
+    # Sort so headline renders before subline (enforces 2.5x size hierarchy)
+    order_rank = {"badge": 0, "price": 1, "headline": 2, "headline_top": 2, "subtext": 3, "subtext_top": 3, "footer": 4}
+    slot_items.sort(key=lambda it: order_rank.get(it.zone, 5))
+
+    draw = ImageDraw.Draw(canvas)
+    pad_x = max(16, int(round(0.015 * canvas_w)))
+    pad_y = max(8, int(round(0.008 * canvas_h)))
+    headline_px_used: int | None = None
+    highlight_word = getattr(config, "highlight_word", None)
+
+    for item in slot_items:
+        if not item.text:
+            continue
+        if item.zone not in template.zones:
+            warnings.append(
+                RenderWarning(
+                    code="unknown_zone",
+                    zone=item.zone,
+                    message=f"Text zone '{item.zone}' not found in template '{template.slug}'.",
+                )
+            )
+            continue
+
+        base_zone = template.zones[item.zone]
+        if len(item.text) > base_zone.max_chars:
+            warnings.append(
+                RenderWarning(
+                    code="max_chars_exceeded",
+                    zone=base_zone.name,
+                    message=f"Text in '{base_zone.name}' ({len(item.text)} chars) exceeds recommended {base_zone.max_chars} chars.",
+                )
+            )
+
+        zone, rect, chosen_size, col_warnings = _pick_non_colliding_zone_and_size(
+            item, base_zone, template, occupied_rects, focus_rect, canvas_w, canvas_h
+        )
+        warnings.extend(col_warnings)
+
+        # Draw decorative badge / ribbon / starburst shape in Layer 5
+        shape_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        if zone.kind == "badge":
+            if template.slug in ("offer", "offer_banner_v1") and zone.name == "price":
+                cx = (rect.x1 + rect.x2) // 2
+                cy = (rect.y1 + rect.y2) // 2
+                outer_r = min(rect.width, rect.height) // 2
+                inner_r = int(outer_r * 0.80)
+                shadow = soft_drop_shadow(
+                    canvas.size, (rect.x1, rect.y1, rect.x2, rect.y2), radius=outer_r, blur_radius=22, opacity=120
+                )
+                canvas.alpha_composite(shadow)
+                draw_starburst(
+                    shape_layer,
+                    (cx, cy),
+                    outer_r,
+                    inner_r,
+                    palette["secondary"],
+                    border_hex=palette["on_secondary"],
+                )
+            else:
+                tail = max(16, rect.height // 5)
+                shadow = soft_drop_shadow(
+                    canvas.size, (rect.x1, rect.y1, rect.x2, rect.y2), radius=12, blur_radius=16, opacity=105
+                )
+                canvas.alpha_composite(shadow)
+                draw_ribbon(
+                    shape_layer,
+                    (rect.x1, rect.y1, rect.x2, rect.y2),
+                    palette["secondary"],
+                    border_hex=palette["on_secondary"],
+                    tail_px=tail,
+                )
+            canvas.alpha_composite(shape_layer)
+
+        inner_w = max(40, rect.width - 2 * pad_x)
+        inner_h = max(24, rect.height - 2 * pad_y)
+        is_display = zone.kind in ("badge",) or zone.name in ("headline", "headline_top", "price")
+
+        fitted = fit_text_in_box(
+            draw,
+            item.text,
+            item.language,
+            brand.font_choice,
+            chosen_size,
+            canvas_w,
+            inner_w,
+            inner_h,
+            is_display=is_display,
+        )
+
+        # Enforce headline >= 2.5x subline size hierarchy
+        if zone.name in ("headline", "headline_top"):
+            headline_px_used = fitted.font_size
+        elif zone.name in ("subtext", "subtext_top") and headline_px_used is not None:
+            max_sub_px = max(24, int(headline_px_used / 2.5))
+            if fitted.font_size > max_sub_px:
+                from app.renderer.layout import _wrap_text, load_font
+
+                sub_font = load_font(item.language, brand.font_choice, max_sub_px, is_display=False)
+                lines, _ = _wrap_text(draw, item.text, sub_font, inner_w)
+                lh = int(round(max_sub_px * 1.25))
+                fitted.font = sub_font
+                fitted.font_size = max_sub_px
+                fitted.lines = lines
+                fitted.line_height = lh
+                fitted.text_height = lh * len(lines)
+
+        if not fitted.fitted:
+            warnings.append(
+                RenderWarning(
+                    code="text_overflow",
+                    zone=zone.name,
+                    message=f"Text in '{zone.name}' could not fit cleanly at minimum readable font size.",
+                )
+            )
+            continue
+
+        # Contrast check against underlying pixel region (no opaque stacked boxes!)
+        bg_rgb = hex_to_rgb(palette[zone.background_role]) if zone.background_role else _sample_region_rgb(canvas, rect)
+        fg_hex = palette[zone.color_role]
+        is_large_text = chosen_size in ("large", "xlarge") or zone.name in ("headline", "headline_top", "price")
+        target_ratio = 3.0 if is_large_text else 4.5
+        chosen_fg, switched, achieved_ratio = ensure_wcag_aa(
+            fg_hex, bg_rgb, palette, large_text=is_large_text
+        )
+
+        if achieved_ratio < target_ratio:
+            # Darken local scrim instead of drawing a flat box
+            local_scrim = gradient_scrim(
+                canvas_w,
+                canvas_h,
+                _darken_hex(palette["primary"], 0.55),
+                start_ratio=max(0.0, (rect.y1 - 40) / canvas_h),
+                end_ratio=min(1.0, rect.y2 / canvas_h),
+                max_alpha=225,
+            )
+            canvas.alpha_composite(local_scrim)
+            chosen_fg, switched, _ = ensure_wcag_aa(
+                palette["on_primary"],
+                _sample_region_rgb(canvas, rect),
+                palette,
+                large_text=is_large_text,
+            )
+            warnings.append(
+                RenderWarning(
+                    code="contrast_band_added",
+                    zone=zone.name,
+                    message=f"Strengthened scrim behind '{zone.name}' to meet WCAG AA.",
+                )
+            )
+        elif switched:
+            warnings.append(
+                RenderWarning(
+                    code="contrast_color_switched",
+                    zone=zone.name,
+                    message=f"Auto-switched text color in '{zone.name}' for WCAG AA contrast ({achieved_ratio:.1f}:1).",
+                )
+            )
+
+        text_layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        if zone.valign == "top":
+            cursor_y = rect.y1 + pad_y
+        elif zone.valign == "bottom":
+            cursor_y = max(rect.y1 + pad_y, rect.y2 - pad_y - fitted.text_height)
+        else:
+            cursor_y = rect.y1 + max(pad_y, (rect.height - fitted.text_height) // 2)
+
+        for line in fitted.lines:
+            bbox = draw.textbbox((0, 0), line, font=fitted.font)
+            line_w = int(bbox[2] - bbox[0])
+            if zone.align == "center":
+                line_x = rect.x1 + max(pad_x, (rect.width - line_w) // 2)
+            elif zone.align == "right":
+                line_x = max(rect.x1 + pad_x, rect.x2 - pad_x - line_w)
+            else:
+                line_x = rect.x1 + pad_x
+
+            is_headline = zone.name in ("headline", "headline_top")
+            draw_text_line_with_effects(
+                text_layer,
+                (line_x, cursor_y),
+                line,
+                fitted.font,
+                chosen_fg,
+                highlight_word=highlight_word if is_headline else None,
+                highlight_hex=palette["secondary"] if is_headline else None,
+                shadow_offset=(0, 6) if zone.kind != "badge" else (0, 0),
+                stroke_width=max(2, fitted.font_size // 28) if (is_headline and zone.overlaps_photo) else 0,
+            )
+            cursor_y += fitted.line_height
+
+        canvas.alpha_composite(text_layer)
+        occupied_rects.append((zone.name, rect))
+
+    # Layer 9: Shop Logo (top-left)
+    if logo_bytes and "logo" in template.zones:
+        logo_z = template.zones["logo"]
+        logo_rect = zone_to_rect(
+            logo_z.x,
+            logo_z.y,
+            logo_z.width,
+            logo_z.height,
+            canvas_w,
+            canvas_h,
+            enforce_safe_margin=True,
+        )
+        if logo_z.overlaps_photo:
+            pill_r = max(18, min(logo_rect.width, logo_rect.height) // 5)
+            canvas.alpha_composite(
+                soft_drop_shadow(
+                    canvas.size, (logo_rect.x1, logo_rect.y1, logo_rect.x2, logo_rect.y2), radius=pill_r, blur_radius=14, opacity=95
+                )
+            )
+            pill = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            ImageDraw.Draw(pill).rounded_rectangle(
+                [(logo_rect.x1, logo_rect.y1), (logo_rect.x2, logo_rect.y2)],
+                radius=pill_r,
+                fill=(255, 255, 255, 235),
+            )
+            canvas.alpha_composite(pill)
+        pad_l = max(8, min(logo_rect.width, logo_rect.height) // 10)
+        with Image.open(io.BytesIO(logo_bytes)) as raw_logo:
+            logo = ImageOps.exif_transpose(raw_logo).convert("RGBA")
+            contained = ImageOps.contain(
+                logo,
+                (max(1, logo_rect.width - 2 * pad_l), max(1, logo_rect.height - 2 * pad_l)),
+                Image.Resampling.LANCZOS,
+            )
+            ox = logo_rect.x1 + (logo_rect.width - contained.width) // 2
+            oy = logo_rect.y1 + (logo_rect.height - contained.height) // 2
+            canvas.paste(contained, (ox, oy), contained)
+
+    # Downsample 2x -> 1x with LANCZOS for crisp edges
+    final_rgb = canvas.convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    if quality == "preview":
+        final_rgb.save(out, format="JPEG", quality=84, optimize=True)
+        mime_type = "image/jpeg"
+    else:
+        final_rgb.save(out, format="PNG", optimize=True)
+        mime_type = "image/png"
+
+    return RenderResult(
+        image_bytes=out.getvalue(),
+        mime_type=mime_type,
+        width=out_w,
+        height=out_h,
+        warnings=warnings,
+    )
