@@ -644,6 +644,8 @@ def render_layered(
         if not item.text:
             continue
         if item.zone not in template.zones:
+            if item.zone == "price":
+                continue
             warnings.append(
                 RenderWarning(
                     code="unknown_zone",

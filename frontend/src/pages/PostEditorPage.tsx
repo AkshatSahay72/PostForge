@@ -479,12 +479,12 @@ export function PostEditorPage() {
         <span className="badge">{fixesLeft} of 5 fixes left</span>
         <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>{instruction.trim().length}/200</span>
       </div>
-      <div className="editor-tool-chips" style={{ marginBottom: "0.5rem" }}>
+      <div className="suggestion-chips">
         {FIX_SUGGESTIONS.map((chip) => (
           <button
             key={chip}
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm suggestion-chip"
             onClick={() => setInstruction(chip)}
           >
             {chip}
@@ -654,20 +654,22 @@ export function PostEditorPage() {
                 4:5
               </button>
             </div>
-            <div style={{ display: "flex", gap: "0.45rem" }}>
+            <div style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
               {v1Url && post.current_version > 1 && (
                 <button type="button" className="btn btn-sm" onClick={() => setCompareBefore((c) => !c)}>
                   {compareBefore ? "Current" : "Before"}
                 </button>
               )}
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void onDownload("png")}>
-                <Download size={16} aria-hidden="true" />
-                <span>Download</span>
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void onShare()}>
-                <Share2 size={16} aria-hidden="true" />
-                <span>Share</span>
-              </button>
+              <div className="desktop-only-actions">
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void onDownload("png")}>
+                  <Download size={16} aria-hidden="true" />
+                  <span>Download</span>
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void onShare()}>
+                  <Share2 size={16} aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              </div>
             </div>
           </div>
 
