@@ -17,6 +17,7 @@ from app.renderer.schemas import (
     BrandSpec,
     LanguageCode,
     PhotoConfig,
+    PhotoProfile,
     RenderConfig,
     StyleConfig,
     TemplateSpec,
@@ -49,6 +50,7 @@ Rules:
 - highlight_word MUST be a key emotional word inside headline (never a number).
 - NEVER output raw x, y, width, or height.
 - Match the requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
+- If photo_insight is provided, use it ONLY as a hint about the product shown. NEVER invent prices, discounts, numbers, or brand claims from it. Numbers appear ONLY if the user typed them in request. Visible OCR text may suggest a product or brand name, never a claim.
 
 Few-shot examples:
 1) Cement/Hardware ("Cement shop me new product", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality cement, best rate", badge_text="NEW STOCK", price=null, cta="Call Now"
@@ -234,12 +236,39 @@ def validate_generated_copy(output: GenerateLLMOutput, raw_description: str) -> 
                 raise ValueError(f"highlight_word '{cfg.highlight_word}' must appear in headline")
 
 
+def format_photo_insight_summary(photo_profile: PhotoProfile | dict | None) -> str:
+    """Build a compact text-only photo insight summary for LLM grounding (no images sent)."""
+    if photo_profile is None:
+        return ""
+    if isinstance(photo_profile, dict):
+        try:
+            prof = PhotoProfile.model_validate(photo_profile)
+        except Exception:
+            return ""
+    else:
+        prof = photo_profile
+
+    parts: list[str] = []
+    if prof.category_guess:
+        parts.append(f"photo: {prof.category_guess} (confidence {prof.confidence:.2f})")
+    if prof.visible_text:
+        ocr_joined = ", ".join(t.strip() for t in prof.visible_text[:4] if t.strip())
+        if ocr_joined:
+            parts.append(f"brand text: {ocr_joined}")
+    if prof.dominant_colors_subject:
+        colors_joined = "/".join(prof.dominant_colors_subject[:3])
+        if colors_joined:
+            parts.append(f"colors: {colors_joined}")
+    return ", ".join(parts)
+
+
 def _cache_key(
     shop_id: uuid.UUID,
     template_slug: str,
     description: str,
     language: LanguageCode,
     brand: BrandProfile,
+    photo_insight: str = "",
 ) -> str:
     raw = json.dumps(
         {
@@ -250,6 +279,7 @@ def _cache_key(
             "language": language,
             "phone": brand.phone,
             "tagline": brand.tagline,
+            "photo_insight": photo_insight,
         },
         sort_keys=True,
     )
@@ -265,6 +295,7 @@ def generate_layout_and_captions(
     preferred_template_slug: str | None,
     description: str,
     language: LanguageCode,
+    photo_profile: PhotoProfile | dict | None = None,
 ) -> tuple[GenerateLLMOutput, bool, str | None]:
     """Generate RenderConfig + 2 captions with caching, 1 validation retry, and fallback.
 
@@ -276,7 +307,8 @@ def generate_layout_and_captions(
     if default_slug not in valid_slugs:
         default_slug = next(iter(valid_slugs))
 
-    ck = _cache_key(shop.id, default_slug, description, language, brand)
+    insight_summary = format_photo_insight_summary(photo_profile)
+    ck = _cache_key(shop.id, default_slug, description, language, brand, insight_summary)
     if ck in _GENERATE_CACHE:
         cached_out = GenerateLLMOutput.model_validate(_GENERATE_CACHE[ck])
         db.add(
@@ -305,22 +337,22 @@ def generate_layout_and_captions(
         }
         for t in templates
     ]
-    user_prompt = json.dumps(
-        {
-            "shop": {
-                "name": shop.name,
-                "business_type": brand.business_type or shop.business_type,
-                "tone": brand.tone or shop.tone,
-                "phone": brand.phone or shop.phone,
-                "address": brand.address or shop.address,
-            },
-            "preferred_template": default_slug,
-            "templates": tpl_summaries,
-            "language": language,
-            "request": description.strip(),
+    user_payload: dict = {
+        "shop": {
+            "name": shop.name,
+            "business_type": brand.business_type or shop.business_type,
+            "tone": brand.tone or shop.tone,
+            "phone": brand.phone or shop.phone,
+            "address": brand.address or shop.address,
         },
-        ensure_ascii=False,
-    )
+        "preferred_template": default_slug,
+        "templates": tpl_summaries,
+        "language": language,
+        "request": description.strip(),
+    }
+    if insight_summary:
+        user_payload["photo_insight"] = insight_summary
+    user_prompt = json.dumps(user_payload, ensure_ascii=False)
 
     last_error: str | None = None
     prompt_to_send = user_prompt

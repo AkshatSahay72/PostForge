@@ -21,7 +21,8 @@ from app.core.database import get_db
 from app.llm.base import LLMProvider, LLMRateLimitError
 from app.models import Photo, Post, PostVersion, Shop, Template
 from app.renderer.engine import render
-from app.renderer.schemas import AspectRatio, RenderConfig
+from app.renderer.schemas import AspectRatio, PhotoProfile, RenderConfig
+from app.renderer.templates import rank_template_slugs
 from app.services.post_generation import (
     QuotaExceededError,
     brand_model_to_spec,
@@ -77,6 +78,16 @@ def _to_post_response(
     )
 
 
+def _parse_photo_profile(photo_model: Photo) -> PhotoProfile | None:
+    raw = getattr(photo_model, "photo_profile", None)
+    if not raw or not isinstance(raw, dict):
+        return None
+    try:
+        return PhotoProfile.model_validate(raw)
+    except Exception:
+        return None
+
+
 def _render_and_store_preview(
     storage: R2Storage,
     shop_id: uuid.UUID,
@@ -89,6 +100,7 @@ def _render_and_store_preview(
     photo_bytes = storage.download_bytes(photo_model.storage_key)
     cutout_bytes = storage.download_bytes(photo_model.cutout_key) if photo_model.cutout_key else None
     logo_bytes = storage.download_bytes(brand.logo_key) if brand.logo_key else None
+    photo_profile = _parse_photo_profile(photo_model)
     result = render(
         config=config,
         template=template_model_to_spec(template_model),
@@ -97,6 +109,7 @@ def _render_and_store_preview(
         quality="preview",
         logo_bytes=logo_bytes,
         cutout_bytes=cutout_bytes,
+        photo_profile=photo_profile,
     )
     render_key = build_shop_object_key(shop_id, "renders", "preview.jpg")
     storage.upload_bytes(render_key, result.image_bytes, content_type=result.mime_type)
@@ -143,6 +156,7 @@ def create_post(
             preferred_template_slug=payload.template_id,
             description=payload.description,
             language=payload.language,
+            photo_profile=photo.photo_profile,
         )
     except QuotaExceededError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
@@ -150,7 +164,11 @@ def create_post(
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
 
     template_map = {t.slug: t for t in templates}
-    chosen_tpl = template_map.get(llm_out.config.template_id) or templates[0]
+    photo_profile = _parse_photo_profile(photo)
+    ranked_slugs = rank_template_slugs(photo_profile, [t.slug for t in templates])
+    ranked_templates = [template_map[s] for s in ranked_slugs if s in template_map]
+
+    chosen_tpl = template_map.get(llm_out.config.template_id) or (ranked_templates[0] if ranked_templates else templates[0])
     llm_out.config.template_id = chosen_tpl.slug
 
     render_key, warnings_json = _render_and_store_preview(
@@ -171,7 +189,7 @@ def create_post(
             preview_url=storage.generate_presigned_url(render_key),
         )
     ]
-    for alt_tpl in templates:
+    for alt_tpl in ranked_templates:
         if alt_tpl.slug == chosen_tpl.slug or len(variants) >= 3:
             continue
         alt_cfg = llm_out.config.model_copy(update={"template_id": alt_tpl.slug})
@@ -299,6 +317,7 @@ def download_post(
         logo_bytes=logo_bytes,
         aspect=aspect,
         cutout_bytes=cutout_bytes,
+        photo_profile=_parse_photo_profile(photo),
     )
 
     out_bytes = result.image_bytes
