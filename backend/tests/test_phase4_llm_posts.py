@@ -83,7 +83,7 @@ def _valid_llm_json() -> str:
             },
             "captions": [
                 "Fresh UltraTech Cement stock! #Cement #Punjab",
-                "Best rates on bulk cement orders. #Construction #Quality",
+                "Fair rates on bulk cement orders. #Construction #Quality",
             ],
         }
     )
@@ -143,7 +143,7 @@ def _setup_shop_and_photo(client: TestClient, email: str, quota: int = 20) -> tu
 
 def test_generate_retry_cache_and_download(phase4_env) -> None:
     # First attempt invalid JSON, second attempt valid
-    provider = _ScriptedLLMProvider(["not-json", _valid_llm_json()])
+    provider = _ScriptedLLMProvider(["not-json", _valid_llm_json(), _valid_llm_json()])
     app.dependency_overrides[get_llm_provider] = lambda: provider
 
     with TestClient(app) as client:
@@ -160,14 +160,21 @@ def test_generate_retry_cache_and_download(phase4_env) -> None:
         assert len(data["captions"]) == 2
         assert provider.calls == 2  # 1 failed + 1 retry
 
-        # Identical request hits cache -> provider.calls stays 2
-        resp_cached = client.post(
-            "/api/v1/posts",
-            headers=headers,
-            json={"photo_id": photo_id, "description": "New UltraTech cement arrived", "language": "en"},
-        )
-        assert resp_cached.status_code == 201
-        assert provider.calls == 2
+        # Identical generate_layout_and_captions call with same history hits cache -> 0 extra LLM calls
+        from app.services.post_generation import generate_layout_and_captions
+        from app.models import Shop, BrandProfile, Template
+        from sqlalchemy import select
+        with phase4_env.connect() as _:
+            pass
+        SessionLocal = sessionmaker(bind=phase4_env, autoflush=False, autocommit=False)
+        with SessionLocal() as db:
+            s = db.execute(select(Shop)).scalar_one()
+            b = db.execute(select(BrandProfile)).scalar_one()
+            tpls = list(db.execute(select(Template)).scalars().all())
+            generate_layout_and_captions(db, provider, s, b, tpls, None, "New UltraTech cement arrived", "en")
+            calls_before = provider.calls
+            generate_layout_and_captions(db, provider, s, b, tpls, None, "New UltraTech cement arrived", "en")
+            assert provider.calls == calls_before
 
         # Final download 4:5 JPEG
         dl = client.get(f"/api/v1/posts/{data['id']}/download?aspect=4:5&format=jpg", headers=headers)

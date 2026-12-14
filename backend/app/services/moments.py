@@ -301,6 +301,21 @@ def get_moment_ideas(
             base_key = k
             break
     ideas = list(STATIC_IDEA_BANK[base_key])
+    try:
+        from app.services.shop_memory import build_compact_history_summary
+
+        mem = build_compact_history_summary(db, shop.id)
+        if mem.get("recent_products"):
+            recent_item = mem["recent_products"][-1]
+            ideas.insert(
+                0,
+                {
+                    "moment_type": "behind_the_scenes",
+                    "prompt": f"Follow up on your recent {recent_item} post with a counter photo",
+                },
+            )
+    except Exception:
+        mem = {}
 
     week_key = f"{shop.id}:{datetime.now(timezone.utc).strftime('%Y-W%W')}:{language}"
     if week_key in _WEEKLY_IDEA_CACHE:
@@ -311,7 +326,14 @@ def get_moment_ideas(
             check_daily_quota(db, shop)
             res = provider.complete_json(
                 'Return ONLY JSON {"ideas":[{"moment_type":"behind_the_scenes|bought_today|fresh_stock|thank_you|shop_update|working_on","prompt":"<short 6-10 word idea, no numbers>"}]} with 4 everyday non-sales photo ideas.',
-                json.dumps({"what_we_sell": what, "city": brand.city or shop.city, "language": language}),
+                json.dumps(
+                    {
+                        "what_we_sell": what,
+                        "city": brand.city or shop.city,
+                        "language": language,
+                        "recent_topics": mem.get("recent_topics", [])[:3] if isinstance(mem, dict) else [],
+                    }
+                ),
                 max_tokens=300,
             )
             db.add(

@@ -71,7 +71,7 @@ class _MockLLM:
                 ],
                 "style": {"overlay": "gradient_bottom", "color_scheme": "default"},
             },
-            "captions": ["Fresh TMT Steel Rods! #Steel #Punjab", "Best prices! #TMT #Construction"],
+            "captions": ["Fresh TMT Steel Rods! #Steel #Punjab", "Fair prices! #TMT #Construction"],
         }
         return LLMResult(json.dumps(gen), 100, 60, 160, "test-model")
 

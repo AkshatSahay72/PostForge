@@ -110,7 +110,7 @@ class _InventiveThenGoodLLM:
                 "template_id": "new_stock",
                 "headline": "Naya Stock Aa Gaya!",
                 "highlight_word": "Naya",
-                "subline": "Best quality cement, best rate",
+                "subline": "Fresh quality cement, fair rate",
                 "badge_text": "NEW STOCK",
                 "cta": "Call Now",
                 "language": "hinglish",

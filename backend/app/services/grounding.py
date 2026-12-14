@@ -3,7 +3,7 @@ import re
 from app.renderer.schemas import RenderConfig
 
 _DIGIT_TRANSLATION = str.maketrans("०१२३४५६७८९੦੧੨੩੪੫੬੭੮੯", "01234567890123456789")
-_NUM_PATTERN = re.compile(r"\d+")
+_NUM_PATTERN = re.compile(r"(?<![A-Za-z])\d+")
 _CURRENCY_PATTERN = re.compile(r"(?:[₹$€£%]|\brs\.?\b|\binr\b)", re.IGNORECASE)
 
 # Un-grounded superlatives & claim words across en / hinglish / hi / pa

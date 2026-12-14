@@ -797,9 +797,23 @@ def _render_simple_level(
         meta_parts.append(datetime.now().strftime("%d %b %Y"))
     meta_line = "  |  ".join(meta_parts)
     if meta_line:
-        meta_font = load_font(config.language, "NotoSans", max(24, canvas_w // 36), is_display=False)
+        rem_h = max(36, strip_rect.y2 - (cur_y + 4))
+        meta_fit = fit_text_in_box(
+            td,
+            meta_line,
+            config.language,
+            "NotoSans",
+            "small",
+            canvas_w,
+            strip_rect.width,
+            rem_h,
+            is_display=False,
+        )
         meta_fg, _, _ = ensure_wcag_aa("#4B5563", "#FFFFFF", palette, large_text=False)
-        td.text((strip_rect.x1, max(cur_y + 4, strip_rect.y2 - max(36, canvas_h // 32))), meta_line, font=meta_font, fill=(*hex_to_rgb(meta_fg), 255))
+        my = cur_y + 4
+        for mline in meta_fit.lines[:2]:
+            td.text((strip_rect.x1, my), mline, font=meta_fit.font, fill=(*hex_to_rgb(meta_fg), 255))
+            my += meta_fit.line_height
 
     canvas.alpha_composite(t_layer)
     return _finalize_canvas_result(canvas, out_w, out_h, quality, warnings)

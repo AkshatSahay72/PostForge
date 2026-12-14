@@ -158,10 +158,12 @@ def build_weekly_plan_items(
     shop: Shop,
     language: LanguageCode,
     today: date | None = None,
+    memory_summary: dict | None = None,
 ) -> list[dict]:
     """Generate 3 suggested posts for the week linked to PostForge templates + prefill."""
     ref = today or date.today()
-    cat = shop.business_type or "shop"
+    recent_prod = ((memory_summary or {}).get("recent_products") or [None])[-1]
+    cat = recent_prod or shop.business_type or "shop"
     # Lightweight seasonal/festival hook by month
     month_hook = {
         1: "Lohri / New Year",
@@ -383,7 +385,10 @@ def generate_presence_report(
     TenantRepository(db, PresenceReport, shop.id).add(report)
     db.flush()
 
-    plan_items = build_weekly_plan_items(shop, language, today=week_start)
+    from app.services.shop_memory import build_compact_history_summary
+
+    mem_summary = build_compact_history_summary(db, shop.id)
+    plan_items = build_weekly_plan_items(shop, language, today=week_start, memory_summary=mem_summary)
     plan = WeeklyPlan(
         shop_id=shop.id,
         week_start=week_start,

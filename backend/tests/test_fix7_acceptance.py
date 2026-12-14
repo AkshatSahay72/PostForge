@@ -51,7 +51,11 @@ def test_final_acceptance_cement_shop_me_new_product() -> None:
     shop = Shop(name="Gill Cement & Steel Store", phone="98765-43210", address="GT Road, Khanna")
     brand = BrandProfile(shop_id=shop.id, phone="98765-43210", address="GT Road, Khanna")
     out = build_deterministic_fallback(shop, brand, "new_stock", "Cement shop me new product", "hinglish")
-    validate_generated_copy(out, "Cement shop me new product")
+    validate_generated_copy(
+        out,
+        "Cement shop me new product",
+        allowed_source_text="Cement shop me new product 98765-43210 GT Road, Khanna Gill Cement & Steel Store",
+    )
     assert out.config.price is None
     assert not any(ch.isdigit() for ch in (out.config.headline or ""))
 

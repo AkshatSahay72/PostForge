@@ -260,11 +260,12 @@ def _parse_llm_generation_json(
         alignment="left" if art.layout_family in ("split_left", "split_right", "big_type_poster") else "center",
         seed=seed,
     )
+    has_v4_slots = any([art.hook, art.story_line, art.detail_chips, art.closing, art.signoff, art.story_caption])
     hook_txt = art.hook or art.headline
     story_txt = art.story_line or art.subline
     closing_txt = art.closing or art.cta
     cfg = RenderConfig(
-        schema_version=4,
+        schema_version=4 if has_v4_slots else 3,
         template_id=tpl_slug,
         photo=PhotoConfig(zone="photo_main", fit="cover"),
         headline=art.headline,
