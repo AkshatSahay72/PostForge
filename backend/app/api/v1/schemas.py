@@ -194,6 +194,12 @@ class PostVersionResponse(BaseModel):
     created_at: datetime
 
 
+class PostVariantPreview(BaseModel):
+    template_id: str
+    template_name: str
+    preview_url: str
+
+
 class PostResponse(BaseModel):
     id: uuid.UUID
     shop_id: uuid.UUID
@@ -207,6 +213,7 @@ class PostResponse(BaseModel):
     preview_url: str
     config_json: dict
     warnings: list[dict]
+    variants: list[PostVariantPreview] = Field(default_factory=list)
     used_fallback: bool = False
     created_at: datetime
     updated_at: datetime

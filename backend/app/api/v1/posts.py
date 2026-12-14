@@ -13,6 +13,7 @@ from app.api.v1.schemas import (
     PostCreateRequest,
     PostResponse,
     PostReviseRequest,
+    PostVariantPreview,
     PostVersionResponse,
 )
 from app.api.v1.templates import _ensure_starter_templates
@@ -52,6 +53,7 @@ def _to_post_response(
     storage: R2Storage,
     *,
     used_fallback: bool = False,
+    variants: list[PostVariantPreview] | None = None,
 ) -> PostResponse:
     return PostResponse(
         id=post.id,
@@ -68,6 +70,7 @@ def _to_post_response(
         else "",
         config_json=version.config_json,
         warnings=list(version.warnings),
+        variants=variants or [],
         used_fallback=used_fallback,
         created_at=post.created_at,
         updated_at=post.updated_at,
@@ -160,6 +163,35 @@ def create_post(
         config=llm_out.config,
     )
 
+    # Render the other 2 template variants from the SAME LLM response (zero extra LLM calls)
+    variants: list[PostVariantPreview] = [
+        PostVariantPreview(
+            template_id=chosen_tpl.slug,
+            template_name=chosen_tpl.name,
+            preview_url=storage.generate_presigned_url(render_key),
+        )
+    ]
+    for alt_tpl in templates:
+        if alt_tpl.slug == chosen_tpl.slug or len(variants) >= 3:
+            continue
+        alt_cfg = llm_out.config.model_copy(update={"template_id": alt_tpl.slug})
+        alt_key, _ = _render_and_store_preview(
+            storage=storage,
+            shop_id=shop_id,
+            shop=shop,
+            brand=brand,
+            template_model=alt_tpl,
+            photo_model=photo,
+            config=alt_cfg,
+        )
+        variants.append(
+            PostVariantPreview(
+                template_id=alt_tpl.slug,
+                template_name=alt_tpl.name,
+                preview_url=storage.generate_presigned_url(alt_key),
+            )
+        )
+
     post = Post(
         shop_id=shop_id,
         photo_id=photo.id,
@@ -187,7 +219,7 @@ def create_post(
     db.refresh(post)
     db.refresh(version)
 
-    return _to_post_response(post, version, storage, used_fallback=used_fallback)
+    return _to_post_response(post, version, storage, used_fallback=used_fallback, variants=variants)
 
 
 @router.get("", response_model=list[PostResponse])
