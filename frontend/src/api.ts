@@ -291,7 +291,8 @@ export const api = {
     fd.append("file", file);
     return request<PhotoItem>("/photos", { method: "POST", body: fd });
   },
-  deletePhoto: (id: string) => request<void>(`/photos/${id}`, { method: "DELETE" }),
+  deletePhoto: (id: string, force = false) =>
+    request<void>(`/photos/${id}?force=${force}`, { method: "DELETE" }),
   listPosts: () => request<PostItem[]>("/posts"),
   getPost: (id: string) => request<PostItem>(`/posts/${id}`),
   createPost: (payload: {

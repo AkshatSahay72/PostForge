@@ -53,17 +53,26 @@ export function NewPostPage() {
     e.stopPropagation();
     setUploadError(null);
     try {
-      await api.deletePhoto(id);
-      setPhotos((prev) => {
-        const next = prev.filter((p) => p.id !== id);
-        if (selectedPhotoId === id) {
-          setSelectedPhotoId(next[0]?.id || "");
-        }
-        return next;
-      });
+      await api.deletePhoto(id, false);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Could not remove photo");
+      const msg = err instanceof Error ? err.message : "Could not remove photo";
+      if (msg.includes("existing post")) {
+        if (!window.confirm("This photo is used in an existing post. Delete the photo and that post?")) {
+          return;
+        }
+        await api.deletePhoto(id, true);
+      } else {
+        setUploadError(msg);
+        return;
+      }
     }
+    setPhotos((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      if (selectedPhotoId === id) {
+        setSelectedPhotoId(next[0]?.id || "");
+      }
+      return next;
+    });
   };
 
   const onGenerate = async (e: React.FormEvent) => {

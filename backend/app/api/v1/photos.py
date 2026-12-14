@@ -1,6 +1,7 @@
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -8,7 +9,7 @@ from app.api.deps import get_current_shop_id, get_r2_storage, make_tenant_repo
 from app.api.v1.schemas import PhotoResponse
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.models import Photo
+from app.models import Photo, Post
 from app.renderer.image_utils import PhotoQualityError, preprocess_photo_pipeline
 from app.services.bg_removal import try_remove_background
 from app.storage.r2 import R2Storage, build_shop_object_key
@@ -110,6 +111,7 @@ def list_photos(
 @router.delete("/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_photo(
     photo_id: uuid.UUID,
+    force: bool = Query(default=False),
     shop_id: uuid.UUID = Depends(get_current_shop_id),
     db: Session = Depends(get_db),
     storage: R2Storage = Depends(get_r2_storage),
@@ -118,6 +120,11 @@ def delete_photo(
     photo = repo.get(photo_id)
     if photo is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo not found")
+
+    if force:
+        db.execute(
+            delete(Post).where(Post.shop_id == shop_id).where(Post.photo_id == photo_id)
+        )
 
     keys = [k for k in (photo.storage_key, photo.original_key, photo.cutout_key) if k]
     repo.delete(photo_id)
