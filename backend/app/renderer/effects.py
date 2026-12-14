@@ -240,15 +240,37 @@ def draw_starburst(
         d.line(pts + [pts[0]], fill=(br, bg, bb, 230), width=max(3, outer_radius // 28))
 
 
-def draw_subtle_dot_pattern(layer: Image.Image, dot_hex: str, *, spacing: int = 44, opacity: int = 22) -> None:
-    """Add at most one subtle geometric dot grid onto a solid/gradient background."""
+def draw_subtle_dot_pattern(
+    layer: Image.Image,
+    dot_hex: str,
+    *,
+    spacing: int = 48,
+    opacity: int = 18,
+    fade_box: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Add a subtle 6-8% opacity dot grid, fading out smoothly behind fade_box."""
     w, h = layer.size
     r, g, b = hex_to_rgb(dot_hex)
     d = ImageDraw.Draw(layer)
     rad = max(2, spacing // 12)
+    fx1, fy1, fx2, fy2 = fade_box if fade_box else (0, 0, 0, 0)
+    margin = max(24, spacing)
+
     for y in range(spacing // 2, h, spacing):
         for x in range(spacing // 2, w, spacing):
-            d.ellipse([(x - rad, y - rad), (x + rad, y + rad)], fill=(r, g, b, opacity))
+            a = opacity
+            if fade_box:
+                if fx1 <= x <= fx2 and fy1 <= y <= fy2:
+                    continue
+                # Smooth fade in margin ring around fade_box
+                dx = max(fx1 - x, 0, x - fx2)
+                dy = max(fy1 - y, 0, y - fy2)
+                dist = math.hypot(dx, dy)
+                if dist < margin:
+                    a = int(round(opacity * (dist / margin)))
+                    if a <= 1:
+                        continue
+            d.ellipse([(x - rad, y - rad), (x + rad, y + rad)], fill=(r, g, b, a))
 
 
 def draw_text_line_with_effects(

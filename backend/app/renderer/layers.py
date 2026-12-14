@@ -209,8 +209,8 @@ def _place_photo_layer(
         border_draw.rounded_rectangle(
             [(rect.x1, rect.y1), (rect.x2, rect.y2)],
             radius=radius,
-            outline=(*hex_to_rgb(palette["secondary"]), 165),
-            width=max(3, canvas.width // 360),
+            outline=(255, 255, 255, 195),
+            width=max(2, canvas.width // 450),
         )
 
 
@@ -303,22 +303,37 @@ def render_layered(
     palette = resolve_palette(brand, config.style.color_scheme)
     warnings: list[RenderWarning] = []
 
-    # Layer 1: Background (rich brand gradient + subtle geometric dot pattern)
+    # Layer 1: Background (rich brand gradient + subtle 6-8% dot pattern faded behind photo)
     top_bg = palette[template.background_role]
     bottom_bg = _darken_hex(top_bg, 0.58)
     canvas = vertical_gradient(canvas_w, canvas_h, top_bg, bottom_bg)
+
+    photo_zone = template.zones.get(config.photo.zone)
+    fade_box: tuple[int, int, int, int] | None = None
+    if photo_zone is not None:
+        p_rect_preview = zone_to_rect(
+            photo_zone.x,
+            photo_zone.y,
+            photo_zone.width,
+            photo_zone.height,
+            canvas_w,
+            canvas_h,
+            enforce_safe_margin=False,
+        )
+        fade_box = (p_rect_preview.x1, p_rect_preview.y1, p_rect_preview.x2, p_rect_preview.y2)
+
     draw_subtle_dot_pattern(
         canvas,
         compute_on_color(top_bg),
         spacing=max(48, canvas_w // 22),
-        opacity=18,
+        opacity=17,
+        fade_box=fade_box,
     )
 
     occupied_rects: list[tuple[str, Rect]] = []
     focus_rect: Rect | None = None
 
     # Layer 2: Photo / Product Cutout
-    photo_zone = template.zones.get(config.photo.zone)
     if photo_zone is not None and photo_bytes:
         photo_rect = zone_to_rect(
             photo_zone.x,
