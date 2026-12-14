@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, LanguageCode, PhotoItem, TemplateItem } from "../api";
+import { runBrowserPhotoInsight } from "../services/browserInsight";
 
 export function NewPostPage() {
   const navigate = useNavigate();
@@ -15,6 +16,9 @@ export function NewPostPage() {
   const [description, setDescription] = useState(searchParams.get("prefill") || "");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadStage, setUploadStage] = useState<string>("");
+  const [editingCategory, setEditingCategory] = useState(false);
+  const [categoryInput, setCategoryInput] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,16 +40,36 @@ export function NewPostPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setUploadStage("Analyzing photo on your device...");
     setUploadError(null);
     setError(null);
     try {
-      const created = await api.uploadPhoto(file);
+      const insight = await runBrowserPhotoInsight(file, "retail", (msg) => setUploadStage(msg));
+      setUploadStage("Uploading photo...");
+      const created = await api.uploadPhoto(file, {
+        cutout: insight.cutoutBlob,
+        clientProfile: insight.clientProfile,
+      });
       setPhotos((prev) => [created, ...prev]);
       setSelectedPhotoId(created.id);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
+      setUploadStage("");
+    }
+  };
+
+  const selectedPhoto = photos.find((p) => p.id === selectedPhotoId) || null;
+
+  const onSaveCategoryOverride = async () => {
+    if (!selectedPhoto || !categoryInput.trim()) return;
+    try {
+      const updated = await api.overridePhotoInsight(selectedPhoto.id, categoryInput.trim());
+      setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setEditingCategory(false);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Could not update label");
     }
   };
 
@@ -108,7 +132,7 @@ export function NewPostPage() {
           <div className="field">
             <label>1. Upload or Pick a Real Product Photo</label>
             <label className="upload-btn">
-              {uploading ? "Uploading & optimizing photo..." : "+ Take or Choose Product Photo"}
+              {uploading ? (uploadStage || "Uploading & optimizing photo...") : "+ Take or Choose Product Photo"}
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -160,6 +184,44 @@ export function NewPostPage() {
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {selectedPhoto?.photo_profile?.category_guess && (
+            <div style={{ marginTop: "0.75rem", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+              {!editingCategory ? (
+                <>
+                  <span className="badge" style={{ background: "#eff6ff", color: "#1e3a8a", padding: "0.35rem 0.7rem" }}>
+                    We see: <strong>{selectedPhoto.photo_profile.category_guess}</strong>. Right?
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setCategoryInput(selectedPhoto.photo_profile?.category_guess || "");
+                      setEditingCategory(true);
+                    }}
+                  >
+                    Edit
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    className="input"
+                    style={{ width: "auto", flex: 1 }}
+                    value={categoryInput}
+                    onChange={(e) => setCategoryInput(e.target.value)}
+                    placeholder="What is in this photo?"
+                  />
+                  <button type="button" className="btn btn-sm btn-primary" onClick={onSaveCategoryOverride}>
+                    Save
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setEditingCategory(false)}>
+                    Cancel
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

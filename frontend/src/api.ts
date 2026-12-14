@@ -48,6 +48,14 @@ export interface TemplateItem {
   zones: Record<string, unknown>;
 }
 
+export interface PhotoProfileSummary {
+  category_guess?: string;
+  confidence?: number;
+  cutout_available?: boolean;
+  visible_text?: string[];
+  [key: string]: unknown;
+}
+
 export interface PhotoItem {
   id: string;
   shop_id: string;
@@ -58,6 +66,7 @@ export interface PhotoItem {
   size_bytes: number;
   width: number;
   height: number;
+  photo_profile?: PhotoProfileSummary | null;
   created_at: string;
 }
 
@@ -286,11 +295,25 @@ export const api = {
   },
   listTemplates: () => request<TemplateItem[]>("/templates"),
   listPhotos: () => request<PhotoItem[]>("/photos"),
-  uploadPhoto: (file: File) => {
+  uploadPhoto: (
+    file: File,
+    options?: { cutout?: Blob | null; clientProfile?: Record<string, unknown> | null }
+  ) => {
     const fd = new FormData();
     fd.append("file", file);
+    if (options?.cutout) {
+      fd.append("cutout", options.cutout, "cutout.png");
+    }
+    if (options?.clientProfile) {
+      fd.append("client_profile", JSON.stringify(options.clientProfile));
+    }
     return request<PhotoItem>("/photos", { method: "POST", body: fd });
   },
+  overridePhotoInsight: (id: string, categoryGuess: string) =>
+    request<PhotoItem>(`/photos/${id}/insight`, {
+      method: "PATCH",
+      body: JSON.stringify({ category_guess: categoryGuess }),
+    }),
   deletePhoto: (id: string, force = false) =>
     request<void>(`/photos/${id}?force=${force}`, { method: "DELETE" }),
   listPosts: () => request<PostItem[]>("/posts"),
