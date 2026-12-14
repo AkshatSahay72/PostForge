@@ -1,4 +1,6 @@
+import hashlib
 import io
+from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
@@ -210,6 +212,15 @@ def _try_studio_white_bg_cutout(img: Image.Image) -> bytes | None:
     return buf.getvalue()
 
 
+@lru_cache(maxsize=8)
+def _decode_photo_rgb_cached(photo_sha: str, photo_bytes: bytes) -> Image.Image:
+    with Image.open(io.BytesIO(photo_bytes)) as raw_img:
+        im = ImageOps.exif_transpose(raw_img).convert("RGB")
+        if max(im.size) > 1080:
+            im.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
+        return im
+
+
 def _place_photo_layer(
     canvas: Image.Image,
     photo_bytes: bytes,
@@ -257,8 +268,8 @@ def _place_photo_layer(
             canvas.paste(contained, (ox, oy), contained)
             return
 
-    with Image.open(io.BytesIO(photo_bytes)) as raw_img:
-        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+    img = _decode_photo_rgb_cached(hashlib.sha256(photo_bytes).hexdigest(), photo_bytes)
+    if True:
         target_w, target_h = rect.width, rect.height
 
         effective_fit = fit

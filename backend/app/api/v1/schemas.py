@@ -210,6 +210,7 @@ class PostVariantPreview(BaseModel):
     template_id: str
     template_name: str
     preview_url: str
+    thumb_url: str | None = None
     recipe: dict | None = None
 
 
@@ -224,6 +225,7 @@ class PostResponse(BaseModel):
     current_version: int
     revision_count: int
     preview_url: str
+    thumb_url: str | None = None
     config_json: dict
     warnings: list[dict]
     variants: list[PostVariantPreview] = Field(default_factory=list)

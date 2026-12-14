@@ -1,24 +1,26 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, PostItem } from "../api";
 
 export function DashboardPage() {
-  const [posts, setPosts] = useState<PostItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const {
+    data: posts = [],
+    isLoading: loading,
+    error,
+  } = useQuery<PostItem[]>({
+    queryKey: ["posts"],
+    queryFn: api.listPosts,
+  });
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        setPosts(await api.listPosts());
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to load posts");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+  const prefetchPost = (postId: string) => {
+    void queryClient.prefetchQuery({
+      queryKey: ["post", postId],
+      queryFn: () => api.getPost(postId),
+      staleTime: 60_000,
+    });
+  };
 
   return (
     <div className="page-container">
@@ -30,7 +32,7 @@ export function DashboardPage() {
         </Link>
       </div>
 
-      {error && <div className="error-box">{error}</div>}
+      {error && <div className="error-box">{error instanceof Error ? error.message : "Failed to load posts"}</div>}
       {loading && (
         <div className="posts-grid" aria-busy="true">
           {[1, 2, 3].map((n) => (
@@ -58,7 +60,13 @@ export function DashboardPage() {
           {posts.map((post) => {
             const thumb = post.thumb_url || post.preview_url;
             return (
-              <Link key={post.id} to={`/posts/${post.id}`} className="card post-card">
+              <Link
+                key={post.id}
+                to={`/posts/${post.id}`}
+                className="card post-card"
+                onMouseEnter={() => prefetchPost(post.id)}
+                onTouchStart={() => prefetchPost(post.id)}
+              >
                 {thumb && (
                   <div className="preview-frame post-card-thumb">
                     <img

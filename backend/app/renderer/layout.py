@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import ImageDraw, ImageFont
@@ -122,6 +123,11 @@ def resolve_font_path(
     return None
 
 
+@lru_cache(maxsize=96)
+def _load_truetype_cached(path_str: str, size_px: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path_str, size=size_px)
+
+
 def load_font(
     language: LanguageCode,
     font_choice: str,
@@ -129,10 +135,10 @@ def load_font(
     *,
     is_display: bool = False,
 ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Load a FreeType font at size_px, falling back to Pillow default if missing."""
+    """Load a FreeType font at size_px (process-cached), falling back to Pillow default if missing."""
     path = resolve_font_path(language, font_choice, is_display=is_display)
     if path is not None:
-        return ImageFont.truetype(str(path), size=max(1, size_px))
+        return _load_truetype_cached(str(path), max(1, size_px))
     return ImageFont.load_default()
 
 

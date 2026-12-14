@@ -50,6 +50,12 @@ def _get_version(db: Session, shop_id: uuid.UUID, post_id: uuid.UUID, version_nu
     ).scalar_one_or_none()
 
 
+def _thumb_key_from_render_key(render_key: str) -> str:
+    if render_key.endswith(".jpg"):
+        return render_key[:-4] + "_thumb.webp"
+    return render_key + "_thumb.webp"
+
+
 def _to_post_response(
     post: Post,
     version: PostVersion,
@@ -58,6 +64,12 @@ def _to_post_response(
     used_fallback: bool = False,
     variants: list[PostVariantPreview] | None = None,
 ) -> PostResponse:
+    preview_url = storage.generate_presigned_url(version.rendered_image_key) if version.rendered_image_key else ""
+    thumb_url = (
+        storage.generate_presigned_url(_thumb_key_from_render_key(version.rendered_image_key))
+        if version.rendered_image_key
+        else None
+    )
     return PostResponse(
         id=post.id,
         shop_id=post.shop_id,
@@ -68,9 +80,8 @@ def _to_post_response(
         captions=list(post.captions),
         current_version=post.current_version,
         revision_count=post.revision_count,
-        preview_url=storage.generate_presigned_url(version.rendered_image_key)
-        if version.rendered_image_key
-        else "",
+        preview_url=preview_url,
+        thumb_url=thumb_url,
         config_json=version.config_json,
         warnings=list(version.warnings),
         variants=variants or [],
@@ -115,6 +126,12 @@ def _render_and_store_preview(
     )
     render_key = build_shop_object_key(shop_id, "renders", "preview.jpg")
     storage.upload_bytes(render_key, result.image_bytes, content_type=result.mime_type)
+    with Image.open(io.BytesIO(result.image_bytes)) as prev_im:
+        thumb_im = prev_im.convert("RGB")
+        thumb_im.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        tbuf = io.BytesIO()
+        thumb_im.save(tbuf, format="WEBP", quality=78, method=4)
+        storage.upload_bytes(_thumb_key_from_render_key(render_key), tbuf.getvalue(), content_type="image/webp")
     warnings_json = [w.model_dump() for w in result.warnings]
     return render_key, warnings_json
 
@@ -217,6 +234,7 @@ def create_post(
                 template_id=chosen_tpl.slug,
                 template_name=variant_recipes[0].layout_family.replace("_", " ").title(),
                 preview_url=storage.generate_presigned_url(render_key),
+                thumb_url=storage.generate_presigned_url(_thumb_key_from_render_key(render_key)),
                 recipe=variant_recipes[0].model_dump(),
             )
         ]
@@ -236,6 +254,7 @@ def create_post(
                     template_id=chosen_tpl.slug,
                     template_name=vr.layout_family.replace("_", " ").title(),
                     preview_url=storage.generate_presigned_url(alt_key),
+                    thumb_url=storage.generate_presigned_url(_thumb_key_from_render_key(alt_key)),
                     recipe=vr.model_dump(),
                 )
             )
@@ -327,8 +346,24 @@ def list_posts(
         .all()
     )
     responses: list[PostResponse] = []
+    post_ids = [p.id for p in posts]
+    ver_map: dict[tuple[uuid.UUID, int], PostVersion] = {}
+    if post_ids:
+        all_vers = (
+            db.execute(
+                select(PostVersion)
+                .where(PostVersion.shop_id == shop_id)
+                .where(PostVersion.post_id.in_(post_ids))
+            )
+            .scalars()
+            .all()
+        )
+        for v in all_vers:
+            ver_map[(v.post_id, v.version_number)] = v
+
+    responses: list[PostResponse] = []
     for post in posts:
-        ver = _get_version(db, shop_id, post.id, post.current_version)
+        ver = ver_map.get((post.id, post.current_version))
         if ver is not None:
             responses.append(_to_post_response(post, ver, storage))
     return responses
@@ -404,7 +439,10 @@ def download_post(
     return Response(
         content=out_bytes,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="postforge_{post.id}.{ext}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="postforge_{post.id}.{ext}"',
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
     )
 
 

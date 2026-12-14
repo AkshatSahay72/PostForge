@@ -1,20 +1,33 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FolderOpen, Home, LogOut, Palette, PlusCircle, Settings, TrendingUp, User } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
-import { BrandPage } from "./pages/BrandPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { GrowthPage } from "./pages/GrowthPage";
-import { LibraryPage } from "./pages/LibraryPage";
 import { LoginPage } from "./pages/LoginPage";
-import { NewPostPage } from "./pages/NewPostPage";
-import { OnboardingPage } from "./pages/OnboardingPage";
-import { PhotosPage } from "./pages/PhotosPage";
-import { PostEditorPage } from "./pages/PostEditorPage";
-import { TemplatesPage } from "./pages/TemplatesPage";
 import { ThemeMode, getThemeMode, initThemeListener, setThemeMode } from "./theme";
+
+const BrandPage = lazy(() => import("./pages/BrandPage").then((m) => ({ default: m.BrandPage })));
+const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const GrowthPage = lazy(() => import("./pages/GrowthPage").then((m) => ({ default: m.GrowthPage })));
+const LibraryPage = lazy(() => import("./pages/LibraryPage").then((m) => ({ default: m.LibraryPage })));
+const NewPostPage = lazy(() => import("./pages/NewPostPage").then((m) => ({ default: m.NewPostPage })));
+const OnboardingPage = lazy(() => import("./pages/OnboardingPage").then((m) => ({ default: m.OnboardingPage })));
+const PhotosPage = lazy(() => import("./pages/PhotosPage").then((m) => ({ default: m.PhotosPage })));
+const PostEditorPage = lazy(() => import("./pages/PostEditorPage").then((m) => ({ default: m.PostEditorPage })));
+const TemplatesPage = lazy(() => import("./pages/TemplatesPage").then((m) => ({ default: m.TemplatesPage })));
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 function WakeBanner() {
   const [waking, setWaking] = useState(false);
@@ -201,24 +214,28 @@ export function App() {
   }, []);
 
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <WakeBanner />
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<ProtectedLayout><DashboardPage /></ProtectedLayout>} />
-          <Route path="/onboarding" element={<ProtectedLayout><OnboardingPage /></ProtectedLayout>} />
-          <Route path="/new" element={<ProtectedLayout><NewPostPage /></ProtectedLayout>} />
-          <Route path="/posts/:id" element={<ProtectedLayout><PostEditorPage /></ProtectedLayout>} />
-          <Route path="/growth" element={<ProtectedLayout><GrowthPage /></ProtectedLayout>} />
-          <Route path="/library" element={<ProtectedLayout><LibraryPage /></ProtectedLayout>} />
-          <Route path="/photos" element={<ProtectedLayout><PhotosPage /></ProtectedLayout>} />
-          <Route path="/templates" element={<ProtectedLayout><TemplatesPage /></ProtectedLayout>} />
-          <Route path="/brand" element={<ProtectedLayout><BrandPage /></ProtectedLayout>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <BrowserRouter>
+          <WakeBanner />
+          <Suspense fallback={<div className="page-container"><div className="card skeleton-card" style={{ height: 240 }} /></div>}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/" element={<ProtectedLayout><DashboardPage /></ProtectedLayout>} />
+              <Route path="/onboarding" element={<ProtectedLayout><OnboardingPage /></ProtectedLayout>} />
+              <Route path="/new" element={<ProtectedLayout><NewPostPage /></ProtectedLayout>} />
+              <Route path="/posts/:id" element={<ProtectedLayout><PostEditorPage /></ProtectedLayout>} />
+              <Route path="/growth" element={<ProtectedLayout><GrowthPage /></ProtectedLayout>} />
+              <Route path="/library" element={<ProtectedLayout><LibraryPage /></ProtectedLayout>} />
+              <Route path="/photos" element={<ProtectedLayout><PhotosPage /></ProtectedLayout>} />
+              <Route path="/templates" element={<ProtectedLayout><TemplatesPage /></ProtectedLayout>} />
+              <Route path="/brand" element={<ProtectedLayout><BrandPage /></ProtectedLayout>} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }
 export default App;

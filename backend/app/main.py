@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -15,6 +16,10 @@ def create_app() -> FastAPI:
         debug=settings.debug,
     )
 
+    application.add_middleware(
+        GZipMiddleware,
+        minimum_size=500,
+    )
     application.add_middleware(
         SlidingWindowRateLimiter,
         enabled=(settings.app_env != "test"),
