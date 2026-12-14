@@ -73,6 +73,51 @@ export interface PostVariantPreview {
   preview_url: string;
 }
 
+export interface IGConnectionStatus {
+  connected: boolean;
+  username: string;
+  ig_user_id: string;
+  status: string;
+}
+
+export interface PlanTaskItem {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  status: "pending" | "done";
+  linked_template_id: string | null;
+  prefill: Record<string, string>;
+}
+
+export interface WeeklyPlanItem {
+  day: string;
+  title: string;
+  template_id: string;
+  language: LanguageCode;
+  prefill: { description: string };
+}
+
+export interface PresenceReportBundle {
+  report_id: string;
+  score: number;
+  subscores: Record<string, unknown>;
+  findings: { issue_code: string; severity: string; plain_summary: string }[];
+  advice: {
+    summary: string;
+    top_actions: { issue_code: string; title: string; how_to: string }[];
+    suggested_bio: string;
+    caption_ideas: string[];
+  };
+  language: LanguageCode;
+  confidence: "high" | "low";
+  week_start: string;
+  weekly_plan: WeeklyPlanItem[];
+  tasks: PlanTaskItem[];
+  whatsapp_tips: { title: string; tip: string }[];
+  cached: boolean;
+}
+
 export interface PostItem {
   id: string;
   shop_id: string;
@@ -221,4 +266,33 @@ export const api = {
     }
     return await resp.blob();
   },
+};
+
+export const presenceApi = {
+  getConnection: () => request<IGConnectionStatus>("/presence/connection"),
+  getConnectUrl: () => request<{ auth_url: string; state: string }>("/presence/connect/url"),
+  connect: (code: string) =>
+    request<IGConnectionStatus>("/presence/connect", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  disconnect: (deleteSnapshots = true) =>
+    request<void>(`/presence/disconnect?delete_snapshots=${deleteSnapshots}`, { method: "POST" }),
+  sync: () => request<{ snapshot_id: string; source: string; media_count: number }>("/presence/sync", { method: "POST" }),
+  submitQuestionnaire: (answers: Record<string, unknown>) =>
+    request<Record<string, unknown>>("/presence/questionnaire", {
+      method: "POST",
+      body: JSON.stringify(answers),
+    }),
+  generateReport: (language: LanguageCode, forceRefresh = false) =>
+    request<PresenceReportBundle>(
+      `/presence/report?language=${encodeURIComponent(language)}&force_refresh=${forceRefresh}`,
+      { method: "POST" }
+    ),
+  getLatestReport: () => request<PresenceReportBundle>("/presence/report/latest"),
+  updateTaskStatus: (taskId: string, status: "pending" | "done") =>
+    request<PlanTaskItem>(`/presence/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
 };

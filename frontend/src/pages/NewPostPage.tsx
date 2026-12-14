@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, LanguageCode, PhotoItem, TemplateItem } from "../api";
 
 export function NewPostPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [selectedPhotoId, setSelectedPhotoId] = useState("");
-  const [selectedTemplate, setSelectedTemplate] = useState("");
-  const [language, setLanguage] = useState<LanguageCode>("en");
-  const [description, setDescription] = useState("");
+  const [selectedTemplate, setSelectedTemplate] = useState(searchParams.get("template") || "");
+  const [language, setLanguage] = useState<LanguageCode>(
+    (searchParams.get("lang") as LanguageCode) || "en"
+  );
+  const [description, setDescription] = useState(searchParams.get("prefill") || "");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -22,7 +25,7 @@ export function NewPostPage() {
         setPhotos(ph);
         setTemplates(tpl);
         if (ph[0]) setSelectedPhotoId(ph[0].id);
-        if (tpl[0]) setSelectedTemplate(tpl[0].slug);
+        if (!searchParams.get("template") && tpl[0]) setSelectedTemplate(tpl[0].slug);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load photos/templates");
       }

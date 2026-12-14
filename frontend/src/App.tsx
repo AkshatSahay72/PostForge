@@ -3,6 +3,7 @@ import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-do
 import { AuthProvider, useAuth } from "./auth";
 import { BrandPage } from "./pages/BrandPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { GrowthPage } from "./pages/GrowthPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NewPostPage } from "./pages/NewPostPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
@@ -29,6 +30,9 @@ function ProtectedLayout({ children }: { children: React.ReactNode }) {
         </NavLink>
         <NavLink to="/new" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
           New Post
+        </NavLink>
+        <NavLink to="/growth" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+          My Growth
         </NavLink>
         <NavLink to="/photos" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
           Photos
@@ -83,6 +87,14 @@ export function App() {
             element={
               <ProtectedLayout>
                 <PostEditorPage />
+              </ProtectedLayout>
+            }
+          />
+          <Route
+            path="/growth"
+            element={
+              <ProtectedLayout>
+                <GrowthPage />
               </ProtectedLayout>
             }
           />
