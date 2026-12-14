@@ -32,6 +32,7 @@ from app.services.post_generation import (
 )
 from app.services.post_revision import (
     MAX_REVISIONS_PER_POST,
+    InvalidReviseInstructionError,
     apply_quick_adjust,
     revise_config_with_llm,
 )
@@ -180,6 +181,8 @@ def create_post(
             photo_profile=photo.photo_profile,
             recent_recipes=recent_recipes,
         )
+    except InvalidReviseInstructionError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except QuotaExceededError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except LLMRateLimitError as exc:
@@ -515,6 +518,8 @@ def revise_post(
             current_config=current_config,
             instruction=payload.instruction,
         )
+    except InvalidReviseInstructionError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except QuotaExceededError as exc:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except LLMRateLimitError as exc:

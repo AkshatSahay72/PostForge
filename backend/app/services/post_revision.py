@@ -1,4 +1,5 @@
 import json
+import re
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -26,6 +27,35 @@ Rules:
 - NEVER output raw x, y, width, or height on texts or style."""
 
 MAX_REVISIONS_PER_POST = 5
+
+_KEYBOARD_MASH_RE = re.compile(r"(?:asdf|qwer|zxcv|hjkl|yuio|bnm){2,}", re.IGNORECASE)
+_REPEATED_CHAR_RE = re.compile(r"(.)\1{4,}", re.UNICODE)
+_WORD_RE = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
+
+
+class InvalidReviseInstructionError(ValueError):
+    """Raised when a /revise instruction fails pre-LLM quality validation (HTTP 422)."""
+
+
+def validate_revise_instruction(instruction: str) -> str:
+    """Reject empty, short (<8), gibberish, repeated-char, or symbol-only instructions before calling the LLM."""
+    cleaned = " ".join((instruction or "").strip().split())
+    if len(cleaned) < 8:
+        raise InvalidReviseInstructionError(
+            "Please describe what to change in at least 8 characters (for example: 'Make headline shorter')."
+        )
+    if len(cleaned) > 200:
+        raise InvalidReviseInstructionError("Please keep your fix instruction under 200 characters.")
+    if _REPEATED_CHAR_RE.search(cleaned) or _KEYBOARD_MASH_RE.search(cleaned):
+        raise InvalidReviseInstructionError(
+            "Please enter a clear instruction with real words (for example: 'Use warmer colors')."
+        )
+    words = _WORD_RE.findall(cleaned)
+    if len(words) < 2:
+        raise InvalidReviseInstructionError(
+            "Please include at least two words describing what to change (for example: 'Bigger headline')."
+        )
+    return cleaned
 
 
 def apply_render_patch(
@@ -77,6 +107,7 @@ def revise_config_with_llm(
     instruction: str,
 ) -> tuple[RenderConfig, list[str] | None]:
     """Ask the LLM for a minimal RenderPatch, apply it, and return the new RenderConfig."""
+    cleaned_instruction = validate_revise_instruction(instruction)
     check_daily_quota(db, shop)
     settings = get_settings()
     valid_slugs = {t.slug for t in templates}
@@ -85,7 +116,7 @@ def revise_config_with_llm(
         {
             "current_config": current_config.model_dump(),
             "available_templates": sorted(valid_slugs),
-            "instruction": instruction.strip(),
+            "instruction": cleaned_instruction,
         },
         ensure_ascii=False,
     )
