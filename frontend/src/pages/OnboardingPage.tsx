@@ -5,7 +5,8 @@ import { api, BrandProfile, LanguageCode } from "../api";
 export function OnboardingPage() {
   const navigate = useNavigate();
   const [shopName, setShopName] = useState("");
-  const [businessType, setBusinessType] = useState("retail");
+  const [whatWeSell, setWhatWeSell] = useState("");
+  const [city, setCity] = useState("");
   const [tone, setTone] = useState("friendly");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
@@ -20,7 +21,8 @@ export function OnboardingPage() {
       try {
         const [s, b] = await Promise.all([api.getShop(), api.getBrand()]);
         setShopName(s.name);
-        setBusinessType(b.business_type || s.business_type || "retail");
+        setWhatWeSell(b.what_we_sell || s.what_we_sell || (s.business_type !== "retail" ? s.business_type : ""));
+        setCity(b.city || s.city || "");
         setTone(b.tone || s.tone || "friendly");
         setPhone(b.phone || s.phone);
         setAddress(b.address || s.address);
@@ -75,7 +77,8 @@ export function OnboardingPage() {
     try {
       await api.updateShop({
         name: shopName,
-        business_type: businessType,
+        what_we_sell: whatWeSell,
+        city,
         tone,
         phone,
         address,
@@ -84,7 +87,8 @@ export function OnboardingPage() {
       });
       if (brand) {
         await api.updateBrand({
-          business_type: businessType,
+          what_we_sell: whatWeSell,
+          city,
           tone,
           phone,
           address,
@@ -114,34 +118,43 @@ export function OnboardingPage() {
         </div>
         <div className="grid-2">
           <div className="field">
-            <label>Shop Category / Business Type</label>
+            <label>What do you sell?</label>
             <input
               className="input"
-              value={businessType}
-              onChange={(e) => setBusinessType(e.target.value)}
-              placeholder="e.g. Bakery, Clothing, Electronics, Grocery, Salon"
+              value={whatWeSell}
+              onChange={(e) => setWhatWeSell(e.target.value)}
+              placeholder="e.g. Fresh cakes & pastries, Handmade kurtis, Mobile accessories"
             />
           </div>
           <div className="field">
-            <label>Brand Tone</label>
-            <select className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
-              <option value="friendly">Friendly &amp; Welcoming</option>
-              <option value="trustworthy">Trustworthy &amp; Clear</option>
-              <option value="bold">Bold &amp; Promotional</option>
-              <option value="festive">Festive &amp; Celebratory</option>
-              <option value="premium">Premium &amp; Minimal</option>
-            </select>
+            <label>City</label>
+            <input
+              className="input"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="e.g. Pune, Jaipur, Ludhiana"
+            />
           </div>
         </div>
         <div className="grid-2">
           <div className="field">
+            <label>Brand Tone</label>
+            <select className="select" value={tone} onChange={(e) => setTone(e.target.value)}>
+              <option value="friendly">Friendly</option>
+              <option value="premium">Premium</option>
+              <option value="bold">Bold</option>
+              <option value="traditional">Traditional</option>
+              <option value="playful">Playful</option>
+            </select>
+          </div>
+          <div className="field">
             <label>Phone Number</label>
             <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765-43210" />
           </div>
-          <div className="field">
-            <label>Tagline</label>
-            <input className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} />
-          </div>
+        </div>
+        <div className="field">
+          <label>Tagline</label>
+          <input className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} />
         </div>
         <div className="field">
           <label>Address</label>

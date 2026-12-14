@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
-import { api, LanguageCode, PostItem, PostVariantPreview, PostVersionItem, TemplateItem } from "../api";
+import { api, LanguageCode, PostItem, PostVariantPreview, PostVersionItem, RecipeConfig, TemplateItem } from "../api";
 
 export function PostEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,7 +38,10 @@ export function PostEditorPage() {
     void loadAll();
   }, [id]);
 
-  const runAdjust = async (action: string, extra?: { template_id?: string; language?: LanguageCode }) => {
+  const runAdjust = async (
+    action: string,
+    extra?: { template_id?: string; language?: LanguageCode; recipe?: Partial<RecipeConfig> }
+  ) => {
     if (!post) return;
     setBusy(true);
     setError(null);
@@ -177,15 +180,23 @@ export function PostEditorPage() {
         <div className="card">
           {variants.length > 0 && (
             <div className="variant-strip" aria-label="Template Variants">
-              {variants.map((v) => {
+              {variants.map((v, idx) => {
+                const activeRecipe = (post.config_json as { recipe?: RecipeConfig }).recipe;
                 const activeTpl = String((post.config_json as { template_id?: string }).template_id || "");
+                const isActive = v.recipe && activeRecipe
+                  ? activeRecipe.layout_family === v.recipe.layout_family && activeRecipe.palette_strategy === v.recipe.palette_strategy
+                  : activeTpl === v.template_id;
                 return (
                   <button
-                    key={v.template_id}
+                    key={`${v.template_id}-${idx}`}
                     type="button"
-                    className={`variant-card ${activeTpl === v.template_id ? "active" : ""}`}
+                    className={`variant-card ${isActive ? "active" : ""}`}
                     disabled={busy}
-                    onClick={() => runAdjust("change_template", { template_id: v.template_id })}
+                    onClick={() =>
+                      v.recipe
+                        ? runAdjust("set_recipe", { recipe: v.recipe })
+                        : runAdjust("change_template", { template_id: v.template_id })
+                    }
                   >
                     <img src={v.preview_url} alt={v.template_name} />
                     <span>{v.template_name}</span>
@@ -226,26 +237,108 @@ export function PostEditorPage() {
         <div>
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Quick Adjust (Free, Instant)</h3>
-            <div className="chip-row" style={{ marginBottom: "0.75rem" }}>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("bigger_text")}>
-                A+ Bigger
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("smaller_text")}>
-                A- Smaller
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("move_headline_top")}>
-                Headline Top
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("move_headline_bottom")}>
-                Headline Bottom
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("toggle_overlay")}>
-                Toggle Overlay
-              </button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("cycle_color_scheme")}>
-                Swap Colors
-              </button>
-            </div>
+            {(() => {
+              const curRecipe = (post.config_json as { recipe?: RecipeConfig }).recipe;
+              return (
+                <>
+                  <div className="chip-row" style={{ marginBottom: "0.75rem" }}>
+                    <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => runAdjust("different_look")}>
+                      Different Look
+                    </button>
+                    <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("bigger_text")}>
+                      A+ Bigger
+                    </button>
+                    <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("smaller_text")}>
+                      A- Smaller
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() =>
+                        runAdjust("set_recipe", {
+                          recipe: { decorations_enabled: !(curRecipe?.decorations_enabled ?? true) },
+                        })
+                      }
+                    >
+                      Decorations: {(curRecipe?.decorations_enabled ?? true) ? "On" : "Off"}
+                    </button>
+                    <button className="btn btn-sm" disabled={busy} onClick={() => runAdjust("cycle_color_scheme")}>
+                      Swap Colors
+                    </button>
+                  </div>
+                  <div className="grid-2" style={{ marginBottom: "0.75rem" }}>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label>Layout</label>
+                      <select
+                        className="select"
+                        value={curRecipe?.layout_family || "centered_hero"}
+                        onChange={(e) => runAdjust("set_recipe", { recipe: { layout_family: e.target.value } })}
+                        disabled={busy}
+                      >
+                        <option value="centered_hero">Centered Hero</option>
+                        <option value="full_bleed_bottom">Full-Bleed Bottom</option>
+                        <option value="split_left">Split Left</option>
+                        <option value="split_right">Split Right</option>
+                        <option value="diagonal_split">Diagonal Split</option>
+                        <option value="polaroid_card">Polaroid Card</option>
+                        <option value="big_type_poster">Big-Type Poster</option>
+                        <option value="minimal_editorial">Minimal Editorial</option>
+                        <option value="badge_sticker">Badge Sticker</option>
+                      </select>
+                    </div>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label>Palette</label>
+                      <select
+                        className="select"
+                        value={curRecipe?.palette_strategy || "complementary"}
+                        onChange={(e) => runAdjust("set_recipe", { recipe: { palette_strategy: e.target.value } })}
+                        disabled={busy}
+                      >
+                        <option value="complementary">Photo Complementary</option>
+                        <option value="analogous">Photo Analogous</option>
+                        <option value="triadic">Photo Triadic</option>
+                        <option value="monochrome">Photo Monochrome</option>
+                        <option value="photo_only">Photo Only</option>
+                        <option value="logo_mix">Logo + Photo Mix</option>
+                        <option value="logo_only">Logo Colors Only</option>
+                      </select>
+                    </div>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label>Font Mood</label>
+                      <select
+                        className="select"
+                        value={curRecipe?.type_pairing || "bold_display"}
+                        onChange={(e) => runAdjust("set_recipe", { recipe: { type_pairing: e.target.value } })}
+                        disabled={busy}
+                      >
+                        <option value="bold_display">Bold Display</option>
+                        <option value="elegant_editorial">Elegant Editorial</option>
+                        <option value="condensed_poster">Condensed Poster</option>
+                        <option value="rounded_friendly">Rounded Friendly</option>
+                        <option value="handwritten_accent">Traditional / Accent</option>
+                      </select>
+                    </div>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label>Alignment</label>
+                      <select
+                        className="select"
+                        value={curRecipe?.alignment || "center"}
+                        onChange={(e) =>
+                          runAdjust("set_recipe", {
+                            recipe: { alignment: e.target.value as "left" | "center" | "right" },
+                          })
+                        }
+                        disabled={busy}
+                      >
+                        <option value="left">Left</option>
+                        <option value="center">Center</option>
+                        <option value="right">Right</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
             <div className="grid-2">
               <div className="field" style={{ marginBottom: 0 }}>
                 <label>Switch Template</label>

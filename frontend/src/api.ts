@@ -12,6 +12,8 @@ export interface ShopProfile {
   id: string;
   name: string;
   business_type: string;
+  what_we_sell: string;
+  city: string;
   phone: string;
   address: string;
   tagline: string;
@@ -35,6 +37,8 @@ export interface BrandProfile {
   address: string;
   tagline: string;
   business_type: string;
+  what_we_sell: string;
+  city: string;
   tone: string;
 }
 
@@ -76,10 +80,22 @@ export interface RenderWarning {
   message: string;
 }
 
+export interface RecipeConfig {
+  layout_family: string;
+  palette_strategy: string;
+  background_style: string;
+  type_pairing: string;
+  decoration_set: string[];
+  alignment: "left" | "center" | "right";
+  seed: number;
+  decorations_enabled: boolean;
+}
+
 export interface PostVariantPreview {
   template_id: string;
   template_name: string;
   preview_url: string;
+  recipe?: RecipeConfig | null;
 }
 
 export interface IGConnectionStatus {
@@ -331,7 +347,12 @@ export const api = {
     }),
   adjustPost: (
     id: string,
-    payload: { action: string; template_id?: string; language?: LanguageCode }
+    payload: {
+      action: string;
+      template_id?: string;
+      language?: LanguageCode;
+      recipe?: Partial<RecipeConfig>;
+    }
   ) =>
     request<PostItem>(`/posts/${id}/adjust`, {
       method: "POST",
