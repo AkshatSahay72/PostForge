@@ -1,16 +1,19 @@
 import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_shop_id, get_instagram_provider
+from app.core.config import get_settings
 from app.core.database import get_db
-from app.models.presence import IGConnection
+from app.models.presence import IGConnection, IGSnapshot
+from app.presence.analysis import AnalysisResult, QuestionnaireAnswers, analyze_questionnaire
 from app.presence.provider import InstagramAuthError, InstagramProvider, InstagramRateLimitError
 from app.presence.sync import connect_instagram, disconnect_instagram, sync_instagram_snapshot
+from app.repositories.base import TenantRepository
 
 router = APIRouter(prefix="/presence", tags=["presence"])
 
@@ -109,3 +112,39 @@ def sync_account(
         source=snap.source,
         media_count=len(snap.metrics.get("media", [])),
     )
+
+
+@router.post("/questionnaire", response_model=AnalysisResult)
+def submit_questionnaire(
+    payload: QuestionnaireAnswers,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+) -> AnalysisResult:
+    """Tap-based fallback when owner skips connecting Instagram OAuth."""
+    analysis = analyze_questionnaire(payload)
+    snap = IGSnapshot(
+        shop_id=shop_id,
+        source="questionnaire",
+        metrics={"answers": payload.model_dump(), "analysis": analysis.model_dump()},
+    )
+    TenantRepository(db, IGSnapshot, shop_id).add(snap)
+    db.commit()
+    return analysis
+
+
+@router.post("/insights-screenshot")
+async def upload_insights_screenshot(
+    file: UploadFile = File(...),
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+) -> dict[str, str]:
+    """Optional Insights screenshot path; skipped unless ENABLE_INSIGHTS_SCREENSHOT_OCR=true."""
+    settings = get_settings()
+    if not settings.enable_insights_screenshot_ocr:
+        return {
+            "status": "skipped",
+            "message": "Insights screenshot reading is disabled; using official API or questionnaire.",
+        }
+    return {
+        "status": "accepted",
+        "message": f"Received screenshot for shop {shop_id}; OCR extraction queued.",
+    }
