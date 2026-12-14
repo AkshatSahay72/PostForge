@@ -13,7 +13,7 @@ from app.llm.base import LLMProvider
 from app.llm.groq_provider import GroqLLMProvider
 from app.models import User
 from app.repositories.base import TenantRepository
-from app.storage.r2 import R2Storage
+from app.storage.r2 import LocalStorage, R2Storage
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -73,8 +73,23 @@ def require_admin(
     )
 
 
-def get_r2_storage() -> R2Storage:
-    return R2Storage(settings=get_settings())
+def _has_real_r2_config(settings) -> bool:
+    return bool(
+        settings.r2_endpoint_url
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+        and "<account_id>" not in settings.r2_endpoint_url
+        and not settings.r2_access_key_id.startswith("your-r2-")
+    )
+
+
+def get_r2_storage() -> R2Storage | LocalStorage:
+    settings = get_settings()
+    if _has_real_r2_config(settings):
+        return R2Storage(settings=settings)
+    if settings.app_env == "development":
+        return LocalStorage()
+    return R2Storage(settings=settings)
 
 
 def get_llm_provider() -> LLMProvider:

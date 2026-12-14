@@ -1,6 +1,6 @@
 import re
 import uuid
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import boto3
@@ -91,3 +91,37 @@ class R2Storage:
             Params={"Bucket": self.settings.r2_bucket_name, "Key": key},
             ExpiresIn=expires_in,
         )
+
+
+class LocalStorage:
+    """Development-only local filesystem fallback when R2 is not configured."""
+
+    def __init__(self, base_dir: Path | None = None) -> None:
+        self.base_dir = (base_dir or Path(__file__).resolve().parents[2] / "tmp" / "storage").resolve()
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+
+    def _resolve_key(self, key: str) -> Path:
+        target = (self.base_dir / key).resolve()
+        if self.base_dir not in target.parents and target != self.base_dir:
+            raise ValueError("Invalid storage key")
+        return target
+
+    def upload_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
+        target = self._resolve_key(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return key
+
+    def download_bytes(self, key: str) -> bytes:
+        target = self._resolve_key(key)
+        if not target.exists():
+            raise FileNotFoundError(key)
+        return target.read_bytes()
+
+    def delete_object(self, key: str) -> None:
+        target = self._resolve_key(key)
+        if target.exists():
+            target.unlink()
+
+    def generate_presigned_url(self, key: str, expires_in: int = 3600) -> str:
+        return f"/api/v1/storage/{key}"
