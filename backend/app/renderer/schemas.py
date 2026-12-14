@@ -16,6 +16,17 @@ ColorRole = Literal[
 ]
 AspectRatio = Literal["1:1", "4:5"]
 QualityMode = Literal["preview", "final"]
+PostIntent = Literal["promo", "moment"]
+MomentType = Literal[
+    "bought_today",
+    "fresh_stock",
+    "behind_the_scenes",
+    "thank_you",
+    "shop_update",
+    "working_on",
+    "custom",
+]
+StyleLevel = Literal["plain", "simple", "designed"]
 
 LayoutFamily = Literal[
     "full_bleed_bottom",
@@ -146,6 +157,10 @@ class RenderConfig(BaseModel):
     texts: list[TextItemConfig] = Field(default_factory=list)
     style: StyleConfig = Field(default_factory=StyleConfig)
     recipe: RecipeSpec | None = None
+    intent: PostIntent = "promo"
+    moment_type: MomentType | None = None
+    style_level: StyleLevel = "designed"
+    show_date_stamp: bool = False
 
     @field_validator("headline")
     @classmethod

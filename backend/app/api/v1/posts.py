@@ -9,12 +9,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_shop_id, get_llm_provider, get_r2_storage, make_tenant_repo
 from app.api.v1.brand import _get_or_create_brand
 from app.api.v1.schemas import (
+    MomentIdeaItem,
+    MomentIdeasResponse,
     PostAdjustRequest,
     PostCreateRequest,
     PostResponse,
     PostReviseRequest,
     PostVariantPreview,
     PostVersionResponse,
+    ShopActivityResponse,
 )
 from app.api.v1.templates import _ensure_starter_templates
 from app.core.database import get_db
@@ -24,6 +27,11 @@ from app.renderer.engine import render
 from app.renderer.recipes import build_3_distinct_recipes
 from app.renderer.schemas import AspectRatio, PhotoProfile, RenderConfig
 from app.renderer.templates import rank_template_slugs
+from app.services.moments import (
+    generate_moment_layout_and_captions,
+    get_moment_ideas,
+    get_shop_activity,
+)
 from app.services.post_generation import (
     QuotaExceededError,
     brand_model_to_spec,
@@ -185,19 +193,41 @@ def create_post(
         for r in recent_rows
     ]
 
+    effective_style = payload.style_level or (
+        "plain" if payload.intent == "moment" else (getattr(shop, "last_style_level", None) or "designed")
+    )
+
     try:
-        llm_out, used_fallback, _ = generate_layout_and_captions(
-            db=db,
-            provider=llm,
-            shop=shop,
-            brand=brand,
-            templates=templates,
-            preferred_template_slug=payload.template_id,
-            description=payload.description,
-            language=payload.language,
-            photo_profile=photo.photo_profile,
-            recent_recipes=recent_recipes,
-        )
+        if payload.intent == "moment":
+            llm_out, used_fallback, _ = generate_moment_layout_and_captions(
+                db=db,
+                provider=llm,
+                shop=shop,
+                brand=brand,
+                moment_type=payload.moment_type or "custom",
+                description=payload.description,
+                language=payload.language,
+                style_level=effective_style,
+            )
+            if payload.show_date_stamp:
+                llm_out.config = llm_out.config.model_copy(update={"show_date_stamp": True})
+        else:
+            llm_out, used_fallback, _ = generate_layout_and_captions(
+                db=db,
+                provider=llm,
+                shop=shop,
+                brand=brand,
+                templates=templates,
+                preferred_template_slug=payload.template_id,
+                description=payload.description,
+                language=payload.language,
+                photo_profile=photo.photo_profile,
+                recent_recipes=recent_recipes,
+            )
+            if effective_style != "designed":
+                llm_out.config = llm_out.config.model_copy(update={"style_level": effective_style})
+            if payload.show_date_stamp:
+                llm_out.config = llm_out.config.model_copy(update={"show_date_stamp": True})
     except InvalidReviseInstructionError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except QuotaExceededError as exc:
@@ -367,6 +397,34 @@ def list_posts(
         if ver is not None:
             responses.append(_to_post_response(post, ver, storage))
     return responses
+
+
+@router.get("/activity", response_model=ShopActivityResponse)
+def get_activity(
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+) -> ShopActivityResponse:
+    data = get_shop_activity(db, shop_id)
+    return ShopActivityResponse(**data)
+
+
+@router.get("/moment-ideas", response_model=MomentIdeasResponse)
+def list_moment_ideas(
+    language: str = Query(default="en", pattern="^(en|hi|pa|hinglish)$"),
+    use_llm: bool = Query(default=False),
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    llm: LLMProvider = Depends(get_llm_provider),
+) -> MomentIdeasResponse:
+    shop = db.get(Shop, shop_id)
+    if shop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shop not found")
+    brand = _get_or_create_brand(db, shop_id)
+    ideas = get_moment_ideas(db, llm, shop, brand, language=language, use_llm=use_llm)
+    return MomentIdeasResponse(
+        ideas=[MomentIdeaItem(**item) for item in ideas],
+        source="llm" if use_llm else "static",
+    )
 
 
 @router.get("/{post_id}", response_model=PostResponse)

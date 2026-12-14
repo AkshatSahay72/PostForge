@@ -172,6 +172,18 @@ class PostCreateRequest(BaseModel):
     description: str = Field(min_length=1, max_length=600)
     template_id: str | None = None
     language: Literal["en", "hi", "pa", "hinglish"] = "en"
+    intent: Literal["promo", "moment"] = "promo"
+    moment_type: Literal[
+        "bought_today",
+        "fresh_stock",
+        "behind_the_scenes",
+        "thank_you",
+        "shop_update",
+        "working_on",
+        "custom",
+    ] | None = None
+    style_level: Literal["plain", "simple", "designed"] | None = None
+    show_date_stamp: bool = False
 
 
 class PostReviseRequest(BaseModel):
@@ -232,3 +244,20 @@ class PostResponse(BaseModel):
     used_fallback: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class ShopActivityResponse(BaseModel):
+    posts_today: int
+    posts_this_week: int
+    posted_today: bool
+
+
+class MomentIdeaItem(BaseModel):
+    moment_type: str
+    title: str | None = None
+    prompt: str
+
+
+class MomentIdeasResponse(BaseModel):
+    ideas: list[MomentIdeaItem]
+    source: str = "static"
