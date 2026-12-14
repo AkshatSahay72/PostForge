@@ -23,4 +23,5 @@ class Shop(Base, TimestampMixin):
     languages: Mapped[list[str]] = mapped_column(JSONType, default=lambda: ["en"], nullable=False)
     daily_llm_quota: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     last_style_level: Mapped[str] = mapped_column(String(24), default="designed", nullable=False)
+    last_text_amount: Mapped[str] = mapped_column(String(24), default="normal", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

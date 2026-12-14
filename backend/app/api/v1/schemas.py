@@ -72,6 +72,41 @@ class ShopProfileResponse(BaseModel):
     tone: str
     languages: list[str]
     daily_llm_quota: int
+    last_style_level: str = "designed"
+    last_text_amount: str = "normal"
+
+
+class ShopFactResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    text: str
+    category: str
+    source: str
+    status: str
+    created_at: datetime
+
+
+class ShopFactCreateRequest(BaseModel):
+    text: str = Field(min_length=2, max_length=240)
+    category: str = Field(default="general", max_length=48)
+    source: Literal["onboarding", "owner_edit", "suggested_confirmed"] = "owner_edit"
+    status: Literal["confirmed", "suggested", "rejected"] = "confirmed"
+
+
+class ShopFactUpdateRequest(BaseModel):
+    text: str | None = Field(default=None, min_length=2, max_length=240)
+    category: str | None = Field(default=None, max_length=48)
+    status: Literal["confirmed", "suggested", "rejected"] | None = None
+
+
+class ShopMemoryResponse(BaseModel):
+    recent_topics: list[str]
+    recent_products: list[str]
+    avoid_hooks: list[str]
+    days_since_last_post: int | None
+    suggested_angle: str
+    facts_version: int
+    summary_hash: str
 
 
 class ShopProfileUpdate(BaseModel):

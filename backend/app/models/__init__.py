@@ -11,6 +11,7 @@ from app.models.presence import (
     WeeklyPlan,
 )
 from app.models.shop import Shop
+from app.models.shop_memory import ShopFact, ShopMemory
 from app.models.template import Template
 from app.models.usage import LLMUsageLog
 from app.models.user import InviteCode, User
@@ -28,6 +29,8 @@ __all__ = [
     "PostVersion",
     "PresenceReport",
     "Shop",
+    "ShopFact",
+    "ShopMemory",
     "ShopRecipeHistory",
     "Template",
     "User",

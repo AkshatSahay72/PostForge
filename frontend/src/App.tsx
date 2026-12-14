@@ -10,6 +10,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { ThemeMode, getThemeMode, initThemeListener, setThemeMode } from "./theme";
 import { restoreQueryCache, saveQueryCache } from "./utils/idbQueryCache";
 
+const AboutShopPage = lazy(() => import("./pages/AboutShopPage").then((m) => ({ default: m.AboutShopPage })));
 const BrandPage = lazy(() => import("./pages/BrandPage").then((m) => ({ default: m.BrandPage })));
 const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
 const GrowthPage = lazy(() => import("./pages/GrowthPage").then((m) => ({ default: m.GrowthPage })));
@@ -98,6 +99,10 @@ function ProfileMenu({ shopName, onLogout }: { shopName: string; onLogout: () =>
           <DropdownMenu.Item className="menu-item" onSelect={() => navigate("/onboarding")}>
             <Settings size={16} aria-hidden="true" />
             <span>Shop Profile</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className="menu-item" onSelect={() => navigate("/about-shop")}>
+            <User size={16} aria-hidden="true" />
+            <span>About Your Shop</span>
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="menu-separator" />
           <DropdownMenu.Item className="menu-item menu-item-danger" onSelect={onLogout}>
@@ -240,6 +245,7 @@ export function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/" element={<ProtectedLayout><DashboardPage /></ProtectedLayout>} />
               <Route path="/onboarding" element={<ProtectedLayout><OnboardingPage /></ProtectedLayout>} />
+              <Route path="/about-shop" element={<ProtectedLayout><AboutShopPage /></ProtectedLayout>} />
               <Route path="/new" element={<ProtectedLayout><NewPostPage /></ProtectedLayout>} />
               <Route path="/posts/:id" element={<ProtectedLayout><PostEditorPage /></ProtectedLayout>} />
               <Route path="/growth" element={<ProtectedLayout><GrowthPage /></ProtectedLayout>} />

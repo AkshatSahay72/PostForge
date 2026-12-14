@@ -8,6 +8,28 @@ export interface UserMe {
   shop_name: string;
 }
 
+export type TextAmount = "minimal" | "normal" | "story";
+
+export interface ShopFactItem {
+  id: string;
+  shop_id: string;
+  text: string;
+  category: string;
+  source: string;
+  status: "confirmed" | "suggested" | "rejected";
+  created_at: string;
+}
+
+export interface ShopMemorySummary {
+  recent_topics: string[];
+  recent_products: string[];
+  avoid_hooks: string[];
+  days_since_last_post: number | null;
+  suggested_angle: string;
+  facts_version: number;
+  summary_hash: string;
+}
+
 export interface ShopProfile {
   id: string;
   name: string;
@@ -20,6 +42,8 @@ export interface ShopProfile {
   tone: string;
   languages: LanguageCode[];
   daily_llm_quota: number;
+  last_style_level?: StyleLevel;
+  last_text_amount?: TextAmount;
 }
 
 export interface BrandProfile {
@@ -347,6 +371,18 @@ export const api = {
   getShop: () => request<ShopProfile>("/shop"),
   updateShop: (data: Partial<ShopProfile>) =>
     request<ShopProfile>("/shop", { method: "PATCH", body: JSON.stringify(data) }),
+  listFacts: (status?: "confirmed" | "suggested" | "rejected") =>
+    request<ShopFactItem[]>(status ? `/shop/facts?status=${status}` : "/shop/facts"),
+  createFact: (payload: {
+    text: string;
+    category?: string;
+    source?: "onboarding" | "owner_edit" | "suggested_confirmed";
+    status?: "confirmed" | "suggested" | "rejected";
+  }) => request<ShopFactItem>("/shop/facts", { method: "POST", body: JSON.stringify(payload) }),
+  updateFact: (id: string, payload: { text?: string; category?: string; status?: "confirmed" | "suggested" | "rejected" }) =>
+    request<ShopFactItem>(`/shop/facts/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteFact: (id: string) => request<void>(`/shop/facts/${id}`, { method: "DELETE" }),
+  getMemory: () => request<ShopMemorySummary>("/shop/memory"),
   getBrand: () => request<BrandProfile>("/brand"),
   updateBrand: (data: Partial<BrandProfile>) =>
     request<BrandProfile>("/brand", { method: "PATCH", body: JSON.stringify(data) }),
