@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -44,16 +45,17 @@ GENERATE_SYSTEM_PROMPT = """Return ONLY valid JSON matching this schema:
 Rules:
 - Choose template_id ONLY from ["new_stock", "offer", "announcement"].
 - NEVER copy the user's raw input verbatim as the headline. Transform it into a crisp, high-impact ad headline (max 6 words).
-- highlight_word MUST be an exact word inside headline.
+- NEVER invent numbers, percentages (like 20% OFF, 60% Off), prices, or currency symbols unless that exact number appears in the user's request.
+- highlight_word MUST be a key emotional word inside headline (never a number).
 - NEVER output raw x, y, width, or height.
 - Match the requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
 
 Few-shot examples:
-1) Cement/Hardware ("Cement shop me new product", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality cement, best rate", badge_text="NEW STOCK", cta="Call Now"
-2) Bakery ("Fresh chocolate truffle cake ready", en) -> template_id="new_stock", headline="Freshly Baked Every Morning!", highlight_word="Freshly", subline="Rich chocolate truffle cakes ready now", badge_text="FRESH BATCH", cta="Order Today"
-3) Boutique ("20% discount on festive kurtis", en) -> template_id="offer", headline="Festive Kurti Sale!", highlight_word="Sale!", subline="Latest ethnic styles at special prices", badge_text="LIMITED OFFER", price="20% OFF", cta="Visit Store"
-4) Electronics ("5G smartphones on easy EMI", en) -> template_id="offer", headline="Upgrade to 5G Today!", highlight_word="5G", subline="Top brands with zero down payment", badge_text="EASY EMI", price="0% EMI", cta="Shop Now"
-5) Cafe/Pharmacy ("Open till 11 PM daily", en) -> template_id="announcement", headline="Now Open Till 11 PM!", highlight_word="Open", subline="Walk in anytime for fresh service", badge_text="NEW HOURS", cta="Visit Us" """
+1) Cement/Hardware ("Cement shop me new product", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality cement, best rate", badge_text="NEW STOCK", price=null, cta="Call Now"
+2) Bakery ("Fresh chocolate cake ready today", en) -> template_id="new_stock", headline="Freshly Baked Every Morning!", highlight_word="Freshly", subline="Rich chocolate cakes ready in store", badge_text="FRESH BATCH", price=null, cta="Order Today"
+3) Boutique ("Festive kurtis new collection arrived", en) -> template_id="new_stock", headline="Festive Kurti Collection!", highlight_word="Festive", subline="Latest ethnic styles in store now", badge_text="NEW ARRIVAL", price=null, cta="Visit Store"
+4) Boutique with discount ("20% discount on festive kurtis", en) -> template_id="offer", headline="Festive Kurti Sale!", highlight_word="Sale!", subline="Latest ethnic styles at special prices", badge_text="LIMITED OFFER", price="20% OFF", cta="Visit Store"
+5) Cafe/Pharmacy ("Open till 11 PM daily", en) -> template_id="announcement", headline="Now Open Till 11 PM!", highlight_word="Open", subline="Walk in anytime for fresh service", badge_text="NEW HOURS", price=null, cta="Visit Us" """
 
 # In-memory cache for identical generate requests: cache_key -> GenerateLLMOutput dict
 _GENERATE_CACHE: dict[str, dict] = {}
@@ -187,9 +189,35 @@ def build_deterministic_fallback(
     )
 
 
+_DIGIT_TRANSLATION = str.maketrans("०१२३४५६७८९੦੧੨੩੪੫੬੭੮੯", "01234567890123456789")
+_NUM_PATTERN = re.compile(r"\d+")
+_CURRENCY_PATTERN = re.compile(r"(?:[₹$€£%]|\brs\.?\b|\binr\b)", re.IGNORECASE)
+
+
+def _extract_numeric_and_currency_tokens(text: str) -> tuple[set[str], set[str]]:
+    normalized = text.translate(_DIGIT_TRANSLATION)
+    numbers = set(_NUM_PATTERN.findall(normalized))
+    symbols = {m.lower().rstrip(".") for m in _CURRENCY_PATTERN.findall(normalized)}
+    return numbers, symbols
+
+
 def validate_generated_copy(output: GenerateLLMOutput, raw_description: str) -> None:
-    """Reject verbatim input echoes or invalid highlight_word references."""
+    """Reject verbatim input echoes, invented numbers/discounts/prices, or invalid highlight_word."""
     cfg = output.config
+    input_nums, input_syms = _extract_numeric_and_currency_tokens(raw_description)
+
+    for field_name in ("headline", "subline", "badge_text", "price", "cta"):
+        val = getattr(cfg, field_name, None)
+        if not val:
+            continue
+        out_nums, out_syms = _extract_numeric_and_currency_tokens(val)
+        invented_nums = out_nums - input_nums
+        invented_syms = out_syms - input_syms
+        if invented_nums or invented_syms:
+            raise ValueError(
+                "Do not invent numbers, prices, or discounts that were not in the user's input."
+            )
+
     if cfg.headline:
         hl_norm = " ".join(cfg.headline.lower().split())
         desc_norm = " ".join(raw_description.strip().lower().split())
@@ -199,6 +227,8 @@ def validate_generated_copy(output: GenerateLLMOutput, raw_description: str) -> 
                 raise ValueError("headline echoes the user input verbatim; write punchier marketing copy")
         if cfg.highlight_word:
             hw = cfg.highlight_word.strip(".,!?:;\"'()[]").lower()
+            if any(ch.isdigit() for ch in hw.translate(_DIGIT_TRANSLATION)):
+                raise ValueError("highlight_word must be a key word, not a number")
             words = [w.strip(".,!?:;\"'()[]").lower() for w in cfg.headline.split()]
             if hw not in words:
                 raise ValueError(f"highlight_word '{cfg.highlight_word}' must appear in headline")
