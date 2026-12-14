@@ -344,8 +344,27 @@ export function PostEditorPage() {
     </div>
   );
 
+  const curStyleLevel = ((post?.config_json?.style_level as string) || "designed") as "plain" | "simple" | "designed";
+
   const renderDesignPanel = () => (
     <div>
+      <div className="field" style={{ marginBottom: "0.85rem" }}>
+        <label>Style Level</label>
+        <div style={{ display: "flex", gap: "0.4rem" }}>
+          {(["plain", "simple", "designed"] as const).map((lvl) => (
+            <button
+              key={lvl}
+              type="button"
+              className={`btn btn-sm ${curStyleLevel === lvl ? "btn-primary" : ""}`}
+              style={{ flex: 1, textTransform: "capitalize" }}
+              onClick={() => scheduleAdjust("set_style_level", { style_level: lvl } as unknown as Record<string, unknown>, true)}
+            >
+              {lvl}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="chip-row" style={{ marginBottom: "0.85rem" }}>
         <button type="button" className="btn" onClick={() => scheduleAdjust("bigger_text")}>
           A+ Bigger

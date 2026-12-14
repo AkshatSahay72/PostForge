@@ -110,6 +110,40 @@ async function mockApi(page: Page, lang: "en" | "hi" | "pa" = "en") {
         ],
       });
     }
+    if (url.endsWith("/posts/activity")) {
+      return route.fulfill({ json: { posts_today: 0, posts_this_week: 2, posted_today: false } });
+    }
+    if (url.includes("/posts/moment-ideas")) {
+      return route.fulfill({
+        json: {
+          ideas: [{ moment_type: "fresh_stock", prompt: "Fresh batch ready today" }],
+          source: "static",
+        },
+      });
+    }
+    if (url.endsWith("/posts") && method === "POST") {
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: "post-1",
+          shop_id: "s1",
+          photo_id: "ph1",
+          template_id: "t1",
+          status: "draft",
+          description: "Fresh batch today",
+          captions: ["Fresh batch today! #LocalShop"],
+          current_version: 1,
+          revision_count: 0,
+          preview_url: SAMPLE_PNG_DATA_URL,
+          config_json: { style_level: "plain", intent: "moment" },
+          warnings: [],
+          variants: [],
+          used_fallback: false,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      });
+    }
     if (url.includes("/posts/post-1/versions")) {
       return route.fulfill({
         json: [
@@ -358,4 +392,29 @@ test("mobile viewports (320-768), light & dark themes, languages & 200% zoom", a
     });
     await assertLayoutAndA11y(page, `editor-200pct-${lang}@320`, false);
   }
+});
+
+test("Daily Moments flow, empty initial uploader & Recent photos reuse", async ({ page }) => {
+  await mockApi(page, "en");
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Home shows Today's Moment card
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Today's Moment", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /Share Today's Moment/i }).click();
+  await expect(page).toHaveURL(/\/new\?intent=moment/);
+
+  // New Post starts with an empty uploader (Replace/Remove not visible yet)
+  await expect(page.getByRole("button", { name: /Take or Choose Product Photo/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Replace Photo/i })).toHaveCount(0);
+
+  // Recent photos row is present; tapping one selects it and reveals Replace/Remove
+  await expect(page.getByText(/Recent photos/i)).toBeVisible();
+  await page.locator(".photo-thumb").first().click();
+  await expect(page.getByRole("button", { name: /Replace Photo/i })).toBeVisible();
+
+  // Select a moment chip and submit Quick Moment
+  await page.getByRole("button", { name: "Fresh Stock" }).click();
+  await page.getByRole("button", { name: /Share Today's Moment/i }).click();
+  await expect(page).toHaveURL(/\/posts\/post-1/);
 });

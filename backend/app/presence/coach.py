@@ -177,48 +177,76 @@ def build_weekly_plan_items(
         return [
             {
                 "day": "Tuesday",
-                "title": "Naya Stock Dikhaayein",
+                "title": "Aaj Ka Moment: Naya Stock",
                 "template_id": "new_stock",
                 "language": "hinglish",
-                "prefill": {"description": f"Hamari {cat} dukaan me naya stock aa gaya hai, best rate aur quality"},
+                "prefill": {
+                    "intent": "moment",
+                    "moment_type": "fresh_stock",
+                    "style_level": "plain",
+                    "description": f"Hamari {cat} dukaan me aaj fresh maal aaya hai",
+                },
             },
             {
                 "day": "Thursday",
                 "title": f"{month_hook} Offer Post",
                 "template_id": "offer",
                 "language": "hinglish",
-                "prefill": {"description": f"{month_hook} special discount hamari {cat} items par — limited time"},
+                "prefill": {
+                    "intent": "promo",
+                    "style_level": "designed",
+                    "description": f"{month_hook} special discount hamari {cat} items par — limited time",
+                },
             },
             {
                 "day": "Saturday",
-                "title": "Dukaan Timings & Delivery Update",
+                "title": "Dukaan Behind the Scenes",
                 "template_id": "announcement",
                 "language": "hinglish",
-                "prefill": {"description": f"{shop.name} par fast local delivery aur bulk order available hai"},
+                "prefill": {
+                    "intent": "moment",
+                    "moment_type": "behind_the_scenes",
+                    "style_level": "simple",
+                    "description": f"{shop.name} par aaj ke orders aur kaam ki jhalak",
+                },
             },
         ]
 
     return [
         {
             "day": "Tuesday",
-            "title": "New Stock Spotlight",
+            "title": "Daily Moment: Fresh Arrivals",
             "template_id": "new_stock",
             "language": language,
-            "prefill": {"description": f"Fresh {cat} stock arrived today at {shop.name}, best quality and rates"},
+            "prefill": {
+                "intent": "moment",
+                "moment_type": "fresh_stock",
+                "style_level": "plain",
+                "description": f"Just unpacked fresh {cat} stock today at {shop.name}",
+            },
         },
         {
             "day": "Thursday",
             "title": f"{month_hook} Offer",
             "template_id": "offer",
             "language": language,
-            "prefill": {"description": f"{month_hook} special offer on popular {cat} items this week"},
+            "prefill": {
+                "intent": "promo",
+                "style_level": "designed",
+                "description": f"{month_hook} special offer on popular {cat} items this week",
+            },
         },
         {
             "day": "Saturday",
-            "title": "Shop Update & Service",
+            "title": "Daily Moment: Shop Update",
             "template_id": "announcement",
             "language": language,
-            "prefill": {"description": f"Visit {shop.name} this weekend — quick service and local delivery"},
+            "prefill": {
+                "intent": "moment",
+                "moment_type": "shop_update",
+                "style_level": "simple",
+                "description": f"Ready at {shop.name} to serve our regular customers today",
+            },
         },
     ]
 

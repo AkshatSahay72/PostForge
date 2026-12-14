@@ -393,13 +393,18 @@ export function GrowthPage() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() =>
-                    navigate(
-                      `/new?template=${encodeURIComponent(item.template_id)}&lang=${encodeURIComponent(
-                        item.language
-                      )}&prefill=${encodeURIComponent(item.prefill?.description || "")}`
-                    )
-                  }
+                  onClick={() => {
+                    const p = item.prefill as Record<string, string> | undefined;
+                    const params = new URLSearchParams({
+                      template: item.template_id,
+                      lang: item.language,
+                      prefill: p?.description || "",
+                    });
+                    if (p?.intent) params.set("intent", p.intent);
+                    if (p?.moment_type) params.set("moment_type", p.moment_type);
+                    if (p?.style_level) params.set("style_level", p.style_level);
+                    navigate(`/new?${params.toString()}`);
+                  }}
                 >
                   Create this post
                 </button>

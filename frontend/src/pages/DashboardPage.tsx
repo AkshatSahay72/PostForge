@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Sparkles } from "lucide-react";
+import { Camera, Plus, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, PostItem } from "../api";
+import { api, PostItem, ShopActivity } from "../api";
 
 export function DashboardPage() {
   const queryClient = useQueryClient();
@@ -14,6 +14,11 @@ export function DashboardPage() {
     queryFn: api.listPosts,
   });
 
+  const { data: activity } = useQuery<ShopActivity>({
+    queryKey: ["activity"],
+    queryFn: api.getActivity,
+  });
+
   const prefetchPost = (postId: string) => {
     void queryClient.prefetchQuery({
       queryKey: ["post", postId],
@@ -24,6 +29,23 @@ export function DashboardPage() {
 
   return (
     <div className="page-container">
+      <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", background: "var(--primary-soft)", borderColor: "var(--primary)" }}>
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--text)" }}>
+            {activity?.posted_today ? "Today's moment shared!" : "Today's Moment"}
+          </div>
+          <div style={{ fontSize: "0.86rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+            {activity
+              ? `${activity.posts_this_week} post${activity.posts_this_week === 1 ? "" : "s"} this week • ${activity.posted_today ? "Great consistency!" : "Share a quick real photo in 30 seconds"}`
+              : "Share a quick real photo from your shop in 30 seconds"}
+          </div>
+        </div>
+        <Link to="/new?intent=moment&style_level=plain" className="btn btn-primary">
+          <Camera size={18} aria-hidden="true" />
+          <span>{activity?.posted_today ? "Share Another Moment" : "Share Today's Moment"}</span>
+        </Link>
+      </div>
+
       <div className="page-header">
         <h1 className="page-title">Recent Posts</h1>
         <Link to="/new" className="btn btn-primary">
