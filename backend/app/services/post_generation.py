@@ -11,55 +11,69 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.llm.base import LLMProvider, LLMProviderError, LLMRateLimitError
-from app.llm.schemas import GenerateLLMOutput
+from app.llm.schemas import ArtDirectorLLMOutput, GenerateLLMOutput
 from app.models import BrandProfile, LLMUsageLog, Shop, Template
+from app.renderer.recipes import (
+    ALL_BACKGROUND_STYLES,
+    ALL_DECORATIONS,
+    ALL_LAYOUT_FAMILIES,
+    ALL_PALETTE_STRATEGIES,
+    ALL_TYPE_PAIRINGS,
+    is_layout_compatible_with_profile,
+)
 from app.renderer.schemas import (
+    Alignment,
     BrandSpec,
+    DecorationType,
     LanguageCode,
+    LayoutFamily,
     PhotoConfig,
     PhotoProfile,
+    RecipeSpec,
     RenderConfig,
     StyleConfig,
     TemplateSpec,
     TextItemConfig,
+    TypePairing,
     ZoneSpec,
 )
 from app.renderer.templates import STARTER_TEMPLATES, TEMPLATE_ALIASES
 
-GENERATE_SYSTEM_PROMPT = """Return ONLY valid JSON matching this schema:
+GENERATE_SYSTEM_PROMPT = """You are an art director for small local shops of ANY kind. Return ONLY valid JSON:
 {
-  "config": {
-    "schema_version": 2,
-    "template_id": "new_stock|offer|announcement",
-    "photo": {"zone": "photo_main", "fit": "cover", "focus": {"x": 0.5, "y": 0.5}},
-    "headline": "<max 6 punchy marketing words>",
-    "highlight_word": "<exact single word from headline>",
-    "subline": "<max 8 words value prop>",
-    "badge_text": "<max 3 words e.g. NEW STOCK or 20% OFF>",
-    "price": "<optional price/discount e.g. 20% OFF or Rs 390>",
-    "cta": "<short CTA e.g. Call Now or Visit Today>",
-    "language": "en|hi|pa|hinglish",
-    "style": {"overlay": "gradient_bottom|band|none", "color_scheme": "default|inverted|accent"}
-  },
+  "intent": "new_arrival|offer|festival|announcement|spotlight|thanks",
+  "mood": "fresh|bold|premium|warm|playful|traditional",
+  "layout_family": "full_bleed_bottom|split_left|split_right|centered_hero|diagonal_split|polaroid_card|big_type_poster|minimal_editorial|badge_sticker",
+  "background_style": "solid|gradient|blurred_photo|soft_pattern|paper_grain|geometric_shapes",
+  "type_mood": "bold_display|elegant_editorial|condensed_poster|rounded_friendly|handwritten_accent",
+  "decoration_tags": ["ribbon|starburst|underline_swipe|circles|corner_frames|tape|sparkles|sticker_badge"],
+  "palette_strategy": "analogous|complementary|triadic|monochrome|logo_mix|photo_only|logo_only",
+  "headline": "<max 6 natural marketing words>",
+  "highlight_word": "<exact single word from headline>",
+  "subline": "<max 8 words>",
+  "badge_text": "<max 3 words>",
+  "price": "<optional, ONLY if user typed a price/discount>",
+  "cta": "<short CTA e.g. Visit Today or Call Now>",
+  "language": "en|hi|pa|hinglish",
   "captions": ["<caption 1 with hashtags>", "<caption 2 with hashtags>"]
 }
 Rules:
-- Choose template_id ONLY from ["new_stock", "offer", "announcement"].
-- NEVER copy the user's raw input verbatim as the headline. Transform it into a crisp, high-impact ad headline (max 6 words).
-- NEVER invent numbers, percentages (like 20% OFF, 60% Off), prices, or currency symbols unless that exact number appears in the user's request.
-- highlight_word MUST be a key emotional word inside headline (never a number).
-- NEVER output raw x, y, width, or height.
-- Match the requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
-- The user's request ALWAYS takes priority over shop.business_type and photo_insight.
-- If photo_insight is provided, use it ONLY as a hint about the product shown. NEVER invent prices, discounts, numbers, or brand claims from it. Numbers appear ONLY if the user typed them in request. Visible OCR text may suggest a product or brand name, never a claim.
-- If category_mismatch is true, use neutral copy based on request and NEVER insert shop-category product words into the headline or subline unless the user typed them.
+- NEVER output raw x, y, width, height, or hex colors.
+- Avoid repeating layout_family or background_style listed in recent_recipes.
+- NEVER copy the user's raw input verbatim as headline.
+- NEVER invent numbers, percentages, prices, or currency symbols unless that exact number appears in request.
+- highlight_word MUST be a key non-numeric word inside headline.
+- User request ALWAYS takes priority over shop.what_we_sell and photo_insight. If category_mismatch is true, use neutral copy and NEVER insert shop-category words.
+- Match requested language (en, hi in Devanagari, pa in Gurmukhi, or hinglish).
 
-Few-shot examples:
-1) Bakery ("Fresh chocolate cake ready today", en) -> template_id="new_stock", headline="Freshly Baked Every Morning!", highlight_word="Freshly", subline="Rich chocolate cakes ready in store", badge_text="FRESH BATCH", price=null, cta="Order Today"
-2) Boutique ("Festive kurtis new collection arrived", en) -> template_id="new_stock", headline="Festive Kurti Collection!", highlight_word="Festive", subline="Latest ethnic styles in store now", badge_text="NEW ARRIVAL", price=null, cta="Visit Store"
-3) Boutique with discount ("20% discount on festive kurtis", en) -> template_id="offer", headline="Festive Kurti Sale!", highlight_word="Sale!", subline="Latest ethnic styles at special prices", badge_text="LIMITED OFFER", price="20% OFF", cta="Visit Store"
-4) Pharmacy ("Open till 11 PM daily", en) -> template_id="announcement", headline="Now Open Till 11 PM!", highlight_word="Open", subline="Walk in anytime for trusted care", badge_text="NEW HOURS", price=null, cta="Visit Us"
-5) Local store ("Dukan me naya stock aaya hai", hinglish) -> template_id="new_stock", headline="Naya Stock Aa Gaya!", highlight_word="Naya", subline="Best quality, best rate in store", badge_text="NEW STOCK", price=null, cta="Call Now" """
+Few-shot examples across diverse shops:
+1) Bakery ("Fresh mango pastries ready now", en) -> intent="new_arrival", mood="playful", layout_family="polaroid_card", background_style="paper_grain", type_mood="rounded_friendly", decoration_tags=["tape","sparkles"], palette_strategy="analogous", headline="Fresh Mango Pastries Ready!", highlight_word="Mango", subline="Soft sponge and real mango cream", badge_text="FRESH BATCH", price=null, cta="Order Now"
+2) Fashion Boutique ("New festive kurti collection arrived", en) -> intent="new_arrival", mood="premium", layout_family="split_left", background_style="gradient", type_mood="elegant_editorial", decoration_tags=["corner_frames"], palette_strategy="complementary", headline="Festive Kurti Edit!", highlight_word="Festive", subline="Handpicked styles now in store", badge_text="NEW ARRIVAL", price=null, cta="Visit Store"
+3) Hardware ("Naya waterproof paint stock aaya", hinglish) -> intent="new_arrival", mood="bold", layout_family="diagonal_split", background_style="geometric_shapes", type_mood="bold_display", decoration_tags=["underline_swipe"], palette_strategy="triadic", headline="Naya Paint Stock Ready!", highlight_word="Naya", subline="Strong weather shield for every wall", badge_text="NEW STOCK", price=null, cta="Call Now"
+4) Pharmacy ("Open till 11 PM daily for medicines", en) -> intent="announcement", mood="fresh", layout_family="big_type_poster", background_style="solid", type_mood="condensed_poster", decoration_tags=["circles"], palette_strategy="monochrome", headline="Open Till 11 PM!", highlight_word="Open", subline="Trusted care and daily essentials late", badge_text="NEW HOURS", price=null, cta="Visit Us"
+5) Electronics ("Smartwatch flat 20% off today", en) -> intent="offer", mood="bold", layout_family="badge_sticker", background_style="gradient", type_mood="bold_display", decoration_tags=["starburst"], palette_strategy="complementary", headline="Smartwatch Deal Today!", highlight_word="Deal", subline="Flat 20% off for walk-in buyers", badge_text="LIMITED OFFER", price="20% OFF", cta="Grab Now"
+6) Salon ("Hair spa and grooming appointment open", hinglish) -> intent="spotlight", mood="warm", layout_family="minimal_editorial", background_style="soft_pattern", type_mood="elegant_editorial", decoration_tags=["sparkles"], palette_strategy="analogous", headline="Relaxing Hair Spa!", highlight_word="Relaxing", subline="Book your pamper session today", badge_text="BOOK NOW", price=null, cta="Book Today"
+7) Stationery & Grocery ("School bags and notebooks fresh stock", en) -> intent="new_arrival", mood="playful", layout_family="full_bleed_bottom", background_style="blurred_photo", type_mood="rounded_friendly", decoration_tags=["sticker_badge"], palette_strategy="logo_mix", headline="Back To School Ready!", highlight_word="School", subline="Bags, notebooks and daily supplies", badge_text="FRESH STOCK", price=null, cta="Visit Today" """
 
 # In-memory cache for identical generate requests: cache_key -> GenerateLLMOutput dict
 _GENERATE_CACHE: dict[str, dict] = {}
@@ -120,12 +134,145 @@ def brand_model_to_spec(shop: Shop, brand: BrandProfile) -> BrandSpec:
     )
 
 
+_MOOD_TO_TYPE_PAIRING: dict[str, TypePairing] = {
+    "bold": "bold_display",
+    "bold_display": "bold_display",
+    "premium": "elegant_editorial",
+    "elegant": "elegant_editorial",
+    "elegant_editorial": "elegant_editorial",
+    "condensed_poster": "condensed_poster",
+    "poster": "condensed_poster",
+    "fresh": "rounded_friendly",
+    "playful": "rounded_friendly",
+    "rounded_friendly": "rounded_friendly",
+    "warm": "handwritten_accent",
+    "traditional": "handwritten_accent",
+    "handwritten_accent": "handwritten_accent",
+}
+
+
+def _map_type_mood(type_mood: str | None, mood: str | None) -> TypePairing:
+    for cand in (type_mood, mood):
+        if cand and cand.strip().lower() in _MOOD_TO_TYPE_PAIRING:
+            return _MOOD_TO_TYPE_PAIRING[cand.strip().lower()]
+    return "bold_display"
+
+
+def _map_decoration_tags(tags: list[str] | None) -> list[DecorationType]:
+    valid_set = set(ALL_DECORATIONS)
+    out: list[DecorationType] = []
+    for t in tags or []:
+        cleaned = t.strip().lower().replace("-", "_").replace(" ", "_")
+        if cleaned in valid_set and cleaned not in out:
+            out.append(cleaned)  # type: ignore[arg-type]
+        if len(out) >= 2:
+            break
+    return out
+
+
+def pick_fallback_recipe(
+    photo_profile: PhotoProfile | dict | None,
+    tone: str | None = None,
+    recent_recipes: list[dict] | None = None,
+    seed: int = 42,
+) -> RecipeSpec:
+    """Pick a deterministic RecipeSpec from photo_profile + shop tone, avoiding recent_recipes."""
+    prof: PhotoProfile | None = None
+    if isinstance(photo_profile, dict):
+        try:
+            prof = PhotoProfile.model_validate(photo_profile)
+        except Exception:
+            prof = None
+    elif isinstance(photo_profile, PhotoProfile):
+        prof = photo_profile
+
+    avoid_layouts = {str(r.get("layout_family", "")) for r in (recent_recipes or []) if isinstance(r, dict)}
+    avoid_bgs = {str(r.get("background_style", "")) for r in (recent_recipes or []) if isinstance(r, dict)}
+
+    candidates: list[LayoutFamily] = []
+    if prof is not None and prof.orientation == "portrait":
+        candidates = ["split_left", "split_right", "full_bleed_bottom", "badge_sticker", "centered_hero"]
+    elif prof is not None and (prof.blur_score >= 0.75 or prof.subject_size_pct < 0.08):
+        candidates = ["big_type_poster", "minimal_editorial", "centered_hero"]
+    else:
+        candidates = ["centered_hero", "diagonal_split", "polaroid_card", "minimal_editorial", "split_left"]
+
+    chosen_layout: LayoutFamily = "centered_hero"
+    for cand in candidates:
+        ok, _ = is_layout_compatible_with_profile(cand, prof)
+        if ok and cand not in avoid_layouts:
+            chosen_layout = cand
+            break
+    else:
+        for cand in candidates:
+            ok, _ = is_layout_compatible_with_profile(cand, prof)
+            if ok:
+                chosen_layout = cand
+                break
+
+    bg_order = [b for b in ALL_BACKGROUND_STYLES if b not in avoid_bgs] or list(ALL_BACKGROUND_STYLES)
+    chosen_bg = bg_order[seed % len(bg_order)]
+    type_pairing = _map_type_mood(None, tone or "friendly")
+    align: Alignment = "left" if chosen_layout in ("split_left", "split_right", "big_type_poster") else "center"
+    return RecipeSpec(
+        layout_family=chosen_layout,
+        palette_strategy="complementary",
+        background_style=chosen_bg,
+        type_pairing=type_pairing,
+        decoration_set=[],
+        alignment=align,
+        seed=seed,
+    )
+
+
+def _parse_llm_generation_json(
+    raw_content: str,
+    default_slug: str,
+    seed: int = 42,
+) -> GenerateLLMOutput:
+    """Parse either ArtDirectorLLMOutput or legacy GenerateLLMOutput into GenerateLLMOutput."""
+    data = json.loads(raw_content)
+    if isinstance(data, dict) and "config" in data:
+        return GenerateLLMOutput.model_validate(data)
+
+    art = ArtDirectorLLMOutput.model_validate(data)
+    tpl_slug: str = "offer" if art.intent == "offer" or art.layout_family == "badge_sticker" else default_slug
+    if art.layout_family == "big_type_poster":
+        tpl_slug = "announcement"
+    recipe = RecipeSpec(
+        layout_family=art.layout_family,
+        palette_strategy=art.palette_strategy,
+        background_style=art.background_style,
+        type_pairing=_map_type_mood(art.type_mood, art.mood),
+        decoration_set=_map_decoration_tags(art.decoration_tags),
+        alignment="left" if art.layout_family in ("split_left", "split_right", "big_type_poster") else "center",
+        seed=seed,
+    )
+    cfg = RenderConfig(
+        schema_version=3,
+        template_id=tpl_slug,
+        photo=PhotoConfig(zone="photo_main", fit="cover"),
+        headline=art.headline,
+        highlight_word=art.highlight_word,
+        subline=art.subline,
+        badge_text=art.badge_text,
+        price=art.price,
+        cta=art.cta,
+        language=art.language,
+        style=StyleConfig(overlay="gradient_bottom", color_scheme="default"),
+        recipe=recipe,
+    )
+    return GenerateLLMOutput(config=cfg, captions=art.captions)
+
+
 def build_deterministic_fallback(
     shop: Shop,
     brand: BrandProfile,
     template_slug: str,
     description: str,
     language: LanguageCode,
+    photo_profile: PhotoProfile | dict | None = None,
+    recent_recipes: list[dict] | None = None,
 ) -> GenerateLLMOutput:
     """Build a punchy deterministic v2 RenderConfig and 2 captions without any LLM."""
     resolved_tpl = TEMPLATE_ALIASES.get(template_slug, template_slug)
@@ -175,9 +322,15 @@ def build_deterministic_fallback(
             f"Shop fresh stock at {shop.name}! {brand.address or shop.address} #Quality #BestValue",
         ]
 
+    recipe = pick_fallback_recipe(
+        photo_profile=photo_profile,
+        tone=brand.tone or shop.tone,
+        recent_recipes=recent_recipes,
+        seed=abs(hash((str(shop.id), description[:32]))) % 100_000,
+    )
     out = GenerateLLMOutput(
         config=RenderConfig(
-            schema_version=2,
+            schema_version=3,
             template_id=resolved_tpl,
             photo=PhotoConfig(zone="photo_main", fit="cover"),
             headline=headline,
@@ -188,6 +341,7 @@ def build_deterministic_fallback(
             cta=cta,
             language=language,
             style=StyleConfig(overlay="gradient_bottom", color_scheme="default"),
+            recipe=recipe,
         ),
         captions=captions,
     )
@@ -350,10 +504,11 @@ def _cache_key(
     language: LanguageCode,
     brand: BrandProfile,
     photo_insight: str = "",
+    recent_recipes: list[dict] | None = None,
 ) -> str:
     raw = json.dumps(
         {
-            "schema_version": 2,
+            "schema_version": 3,
             "shop_id": str(shop_id),
             "template": template_slug,
             "description": description.strip(),
@@ -361,6 +516,7 @@ def _cache_key(
             "phone": brand.phone,
             "tagline": brand.tagline,
             "photo_insight": photo_insight,
+            "recent_recipes": recent_recipes or [],
         },
         sort_keys=True,
     )
@@ -377,6 +533,7 @@ def generate_layout_and_captions(
     description: str,
     language: LanguageCode,
     photo_profile: PhotoProfile | dict | None = None,
+    recent_recipes: list[dict] | None = None,
 ) -> tuple[GenerateLLMOutput, bool, str | None]:
     """Generate RenderConfig + 2 captions with caching, 1 validation retry, and fallback.
 
@@ -389,7 +546,7 @@ def generate_layout_and_captions(
         default_slug = next(iter(valid_slugs))
 
     insight_summary = format_photo_insight_summary(photo_profile)
-    ck = _cache_key(shop.id, default_slug, description, language, brand, insight_summary)
+    ck = _cache_key(shop.id, default_slug, description, language, brand, insight_summary, recent_recipes)
     if ck in _GENERATE_CACHE:
         cached_out = GenerateLLMOutput.model_validate(_GENERATE_CACHE[ck])
         db.add(
@@ -434,6 +591,8 @@ def generate_layout_and_captions(
     }
     if insight_summary:
         user_payload["photo_insight"] = insight_summary
+    if recent_recipes:
+        user_payload["recent_recipes"] = recent_recipes[:5]
     shop_cat = brand.business_type or shop.business_type
     if detect_category_mismatch(shop_cat, photo_profile):
         user_payload["category_mismatch"] = True
@@ -465,8 +624,20 @@ def generate_layout_and_captions(
                     cached=False,
                 )
             )
-            parsed = GenerateLLMOutput.model_validate_json(res.content)
+            seed_val = abs(hash((str(shop.id), description[:32], len(recent_recipes or [])))) % 100_000
+            parsed = _parse_llm_generation_json(res.content, default_slug, seed=seed_val)
             validate_generated_copy(parsed, description, allowed_source_text=allowed_source)
+            if parsed.config.recipe is not None:
+                prof_obj = (
+                    PhotoProfile.model_validate(photo_profile)
+                    if isinstance(photo_profile, dict)
+                    else photo_profile
+                )
+                ok_layout, layout_err = is_layout_compatible_with_profile(
+                    parsed.config.recipe.layout_family, prof_obj
+                )
+                if not ok_layout:
+                    raise ValueError(layout_err or "Incompatible layout_family for photo")
             resolved_tpl = TEMPLATE_ALIASES.get(parsed.config.template_id, parsed.config.template_id)
             parsed.config.template_id = resolved_tpl if resolved_tpl in valid_slugs else default_slug
             if len(parsed.captions) < 2:
@@ -491,5 +662,13 @@ def generate_layout_and_captions(
             last_error = str(exc)
             break
 
-    fallback = build_deterministic_fallback(shop, brand, default_slug, description, language)
+    fallback = build_deterministic_fallback(
+        shop,
+        brand,
+        default_slug,
+        description,
+        language,
+        photo_profile=photo_profile,
+        recent_recipes=recent_recipes,
+    )
     return fallback, True, last_error
