@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, LanguageCode, PhotoItem, TemplateItem } from "../api";
 import { runBrowserPhotoInsight } from "../services/browserInsight";
+import { compressImageFile } from "../utils/imageCompress";
 
 export function NewPostPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [selectedPhotoId, setSelectedPhotoId] = useState("");
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState(searchParams.get("template") || "");
   const [language, setLanguage] = useState<LanguageCode>(
     (searchParams.get("lang") as LanguageCode) || "en"
@@ -28,7 +31,7 @@ export function NewPostPage() {
         const [ph, tpl] = await Promise.all([api.listPhotos(), api.listTemplates()]);
         setPhotos(ph);
         setTemplates(tpl);
-        if (ph[0]) setSelectedPhotoId(ph[0].id);
+        // Empty initial uploader: do not auto-select previous photo
         if (!searchParams.get("template") && tpl[0]) setSelectedTemplate(tpl[0].slug);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load photos/templates");
@@ -36,17 +39,29 @@ export function NewPostPage() {
     })();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    };
+  }, [localPreviewUrl]);
+
   const onUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    e.target.value = "";
+    if (!rawFile) return;
+    if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    const instantUrl = URL.createObjectURL(rawFile);
+    setLocalPreviewUrl(instantUrl);
     setUploading(true);
-    setUploadStage("Analyzing photo on your device...");
+    setUploadStage("Preparing photo...");
     setUploadError(null);
     setError(null);
     try {
-      const insight = await runBrowserPhotoInsight(file, "retail", (msg) => setUploadStage(msg));
+      const compressed = await compressImageFile(rawFile, 2000, 0.85);
+      setUploadStage("Analyzing photo on your device...");
+      const insight = await runBrowserPhotoInsight(compressed, "retail", (msg) => setUploadStage(msg));
       setUploadStage("Uploading photo...");
-      const created = await api.uploadPhoto(file, {
+      const created = await api.uploadPhoto(compressed, {
         cutout: insight.cutoutBlob,
         clientProfile: insight.clientProfile,
       });
@@ -60,6 +75,15 @@ export function NewPostPage() {
     }
   };
 
+  const onClearSelectedPhoto = () => {
+    setSelectedPhotoId("");
+    if (localPreviewUrl) {
+      URL.revokeObjectURL(localPreviewUrl);
+      setLocalPreviewUrl(null);
+    }
+    setUploadError(null);
+  };
+
   const selectedPhoto = photos.find((p) => p.id === selectedPhotoId) || null;
 
   const onSaveCategoryOverride = async () => {
@@ -71,32 +95,6 @@ export function NewPostPage() {
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Could not update label");
     }
-  };
-
-  const onDeletePhoto = async (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    setUploadError(null);
-    try {
-      await api.deletePhoto(id, false);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not remove photo";
-      if (msg.includes("existing post")) {
-        if (!window.confirm("This photo is used in an existing post. Delete the photo and that post?")) {
-          return;
-        }
-        await api.deletePhoto(id, true);
-      } else {
-        setUploadError(msg);
-        return;
-      }
-    }
-    setPhotos((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (selectedPhotoId === id) {
-        setSelectedPhotoId(next[0]?.id || "");
-      }
-      return next;
-    });
   };
 
   const onGenerate = async (e: React.FormEvent) => {
@@ -131,15 +129,59 @@ export function NewPostPage() {
         <div className="card">
           <div className="field">
             <label>1. Upload or Pick a Real Product Photo</label>
-            <label className="upload-btn">
-              {uploading ? (uploadStage || "Uploading & optimizing photo...") : "+ Take or Choose Product Photo"}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={onUploadPhoto}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={onUploadPhoto}
+              disabled={uploading}
+              style={{ display: "none" }}
+            />
+            {!localPreviewUrl && !selectedPhoto ? (
+              <button
+                type="button"
+                className="upload-btn"
+                onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
-              />
-            </label>
+              >
+                {uploading ? (uploadStage || "Uploading & optimizing photo...") : "+ Take or Choose Product Photo"}
+              </button>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                <div style={{ position: "relative", borderRadius: 12, overflow: "hidden", background: "var(--surface-2)", maxHeight: 260, display: "flex", justifyContent: "center" }}>
+                  <img
+                    src={localPreviewUrl || selectedPhoto?.url}
+                    alt={selectedPhoto?.original_filename || "Selected photo"}
+                    style={{ maxHeight: 260, width: "100%", objectFit: "contain" }}
+                  />
+                </div>
+                {uploading && (
+                  <div style={{ fontSize: "0.85rem", color: "var(--primary)", fontWeight: 600 }}>
+                    {uploadStage || "Uploading..."}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: "0.5rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    style={{ flex: 1 }}
+                  >
+                    Replace Photo
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={onClearSelectedPhoto}
+                    disabled={uploading}
+                    style={{ flex: 1 }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            )}
             {uploadError && (
               <div className="error-box" style={{ marginTop: "0.6rem", marginBottom: 0 }}>
                 {uploadError}
@@ -148,42 +190,28 @@ export function NewPostPage() {
           </div>
 
           {photos.length > 0 && (
-            <div className="photo-grid">
-              {photos.map((p) => (
-                <div
-                  key={p.id}
-                  className={`photo-thumb ${selectedPhotoId === p.id ? "selected" : ""}`}
-                  style={{ position: "relative" }}
-                  onClick={() => setSelectedPhotoId(p.id)}
-                >
-                  <img src={p.url} alt={p.original_filename} />
-                  <button
-                    type="button"
-                    aria-label="Remove photo"
-                    title="Remove photo"
-                    onClick={(e) => onDeletePhoto(e, p.id)}
-                    style={{
-                      position: "absolute",
-                      top: 6,
-                      right: 6,
-                      width: 48,
-                      height: 48,
-                      borderRadius: "999px",
-                      border: "none",
-                      background: "rgba(15, 23, 42, 0.78)",
-                      color: "#ffffff",
-                      fontWeight: 700,
-                      fontSize: "0.9rem",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
+            <div style={{ marginTop: "0.75rem" }}>
+              <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.4rem", fontWeight: 600 }}>
+                Recent photos (tap to reuse)
+              </div>
+              <div style={{ display: "flex", gap: "0.55rem", overflowX: "auto", paddingBottom: "0.35rem" }}>
+                {photos.slice(0, 12).map((p) => (
+                  <div
+                    key={p.id}
+                    className={`photo-thumb ${selectedPhotoId === p.id ? "selected" : ""}`}
+                    style={{ position: "relative", flex: "0 0 84px", width: 84, height: 84 }}
+                    onClick={() => {
+                      if (localPreviewUrl) {
+                        URL.revokeObjectURL(localPreviewUrl);
+                        setLocalPreviewUrl(null);
+                      }
+                      setSelectedPhotoId(p.id);
                     }}
                   >
-                    ×
-                  </button>
-                </div>
-              ))}
+                    <img src={p.url} alt={p.original_filename} loading="lazy" decoding="async" width={84} height={84} />
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

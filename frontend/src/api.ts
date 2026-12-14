@@ -60,6 +60,29 @@ export interface PhotoProfileSummary {
   [key: string]: unknown;
 }
 
+export type StyleLevel = "plain" | "simple" | "designed";
+export type PostIntent = "promo" | "moment";
+export type MomentType =
+  | "bought_today"
+  | "fresh_stock"
+  | "behind_the_scenes"
+  | "thank_you"
+  | "shop_update"
+  | "working_on"
+  | "custom";
+
+export interface ShopActivity {
+  posts_today: number;
+  posts_this_week: number;
+  posted_today: boolean;
+}
+
+export interface MomentIdeaItem {
+  moment_type: string;
+  title?: string | null;
+  prompt: string;
+}
+
 export interface PhotoItem {
   id: string;
   shop_id: string;
@@ -71,6 +94,7 @@ export interface PhotoItem {
   width: number;
   height: number;
   photo_profile?: PhotoProfileSummary | null;
+  linked_post_count?: number;
   created_at: string;
 }
 
@@ -334,13 +358,27 @@ export const api = {
     }),
   deletePhoto: (id: string, force = false) =>
     request<void>(`/photos/${id}?force=${force}`, { method: "DELETE" }),
+  cleanupPhotos: (olderThanDays = 30) =>
+    request<{ deleted_count: number; freed_bytes: number }>(
+      `/photos/cleanup?older_than_days=${olderThanDays}`,
+      { method: "POST" }
+    ),
   listPosts: () => request<PostItem[]>("/posts"),
+  getActivity: () => request<ShopActivity>("/posts/activity"),
+  getMomentIdeas: (language: LanguageCode, useLlm = false) =>
+    request<{ ideas: MomentIdeaItem[]; source: string }>(
+      `/posts/moment-ideas?language=${encodeURIComponent(language)}&use_llm=${useLlm}`
+    ),
   getPost: (id: string) => request<PostItem>(`/posts/${id}`),
   createPost: (payload: {
     photo_id: string;
     description: string;
     template_id?: string;
     language: LanguageCode;
+    intent?: PostIntent;
+    moment_type?: MomentType;
+    style_level?: StyleLevel;
+    show_date_stamp?: boolean;
   }) => request<PostItem>("/posts", { method: "POST", body: JSON.stringify(payload) }),
   revisePost: (id: string, instruction: string) =>
     request<PostItem>(`/posts/${id}/revise`, {
@@ -354,6 +392,8 @@ export const api = {
       template_id?: string;
       language?: LanguageCode;
       recipe?: Partial<RecipeConfig>;
+      style_level?: StyleLevel;
+      show_date_stamp?: boolean;
     },
     signal?: AbortSignal
   ) =>

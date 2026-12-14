@@ -44,6 +44,8 @@ class Settings(BaseSettings):
 
     # Uploads & Photo Pipeline
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    shop_storage_cap_bytes: int = 100 * 1024 * 1024  # 100 MB per shop
+    photo_cleanup_days: int = 30
     enable_bg_removal: bool = False
     bg_removal_model: str = "u2netp"
     bg_removal_timeout_seconds: int = 15

@@ -164,7 +164,13 @@ class PhotoResponse(BaseModel):
     width: int
     height: int
     photo_profile: dict | None = None
+    linked_post_count: int = 0
     created_at: datetime
+
+
+class PhotoCleanupResponse(BaseModel):
+    deleted_count: int
+    freed_bytes: int
 
 
 class PostCreateRequest(BaseModel):

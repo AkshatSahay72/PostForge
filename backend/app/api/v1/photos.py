@@ -1,14 +1,15 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_shop_id, get_r2_storage, make_tenant_repo
-from app.api.v1.schemas import PhotoResponse
-from app.core.config import get_settings
+from app.api.v1.schemas import PhotoCleanupResponse, PhotoResponse
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.models import Photo, Post
 from app.renderer.image_utils import PhotoQualityError, preprocess_photo_pipeline
@@ -26,7 +27,7 @@ router = APIRouter(prefix="/photos", tags=["photos"])
 ALLOWED_PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
-def _to_photo_response(photo: Photo, storage: R2Storage) -> PhotoResponse:
+def _to_photo_response(photo: Photo, storage: R2Storage, linked_post_count: int = 0) -> PhotoResponse:
     return PhotoResponse(
         id=photo.id,
         shop_id=photo.shop_id,
@@ -38,6 +39,7 @@ def _to_photo_response(photo: Photo, storage: R2Storage) -> PhotoResponse:
         width=photo.width,
         height=photo.height,
         photo_profile=photo.photo_profile,
+        linked_post_count=linked_post_count,
         created_at=photo.created_at,
     )
 
@@ -50,8 +52,8 @@ async def upload_photo(
     shop_id: uuid.UUID = Depends(get_current_shop_id),
     db: Session = Depends(get_db),
     storage: R2Storage = Depends(get_r2_storage),
+    settings: Settings = Depends(get_settings),
 ) -> PhotoResponse:
-    settings = get_settings()
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_PHOTO_TYPES:
         raise HTTPException(
@@ -60,6 +62,16 @@ async def upload_photo(
         )
 
     raw_bytes = await file.read()
+    used_bytes = db.execute(
+        select(func.coalesce(func.sum(Photo.size_bytes), 0)).where(Photo.shop_id == shop_id)
+    ).scalar_one()
+    if int(used_bytes) + len(raw_bytes) > settings.shop_storage_cap_bytes:
+        cap_mb = max(1, settings.shop_storage_cap_bytes // (1024 * 1024))
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Your photo library is full ({cap_mb} MB limit). Delete unused photos in Library to make space.",
+        )
+
     try:
         orig_bytes, enhanced_bytes, width, height, final_ctype = preprocess_photo_pipeline(
             raw_bytes,
@@ -160,7 +172,49 @@ def list_photos(
 ) -> list[PhotoResponse]:
     repo = make_tenant_repo(db, Photo, shop_id)
     photos = repo.list(limit=100, offset=0)
-    return [_to_photo_response(p, storage) for p in photos]
+    counts_rows = db.execute(
+        select(Post.photo_id, func.count(Post.id))
+        .where(Post.shop_id == shop_id)
+        .group_by(Post.photo_id)
+    ).all()
+    counts = {row[0]: int(row[1]) for row in counts_rows}
+    return [_to_photo_response(p, storage, linked_post_count=counts.get(p.id, 0)) for p in photos]
+
+
+@router.post("/cleanup", response_model=PhotoCleanupResponse)
+def cleanup_unused_photos(
+    older_than_days: int | None = Query(default=None, ge=1, le=3650),
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+    storage: R2Storage = Depends(get_r2_storage),
+    settings: Settings = Depends(get_settings),
+) -> PhotoCleanupResponse:
+    """Delete unreferenced photos (plus originals/cutouts/profiles) older than N days for this shop."""
+    days = older_than_days if older_than_days is not None else settings.photo_cleanup_days
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    referenced_ids = set(
+        db.execute(select(Post.photo_id).where(Post.shop_id == shop_id)).scalars().all()
+    )
+    repo = make_tenant_repo(db, Photo, shop_id)
+    candidates = list(
+        db.execute(repo._base_stmt().where(Photo.created_at < cutoff)).scalars().all()
+    )
+    keys_to_delete: list[str] = []
+    deleted_count = 0
+    freed_bytes = 0
+    for p in candidates:
+        if p.id in referenced_ids:
+            continue
+        keys_to_delete.extend(k for k in (p.storage_key, p.original_key, p.cutout_key) if k)
+        freed_bytes += int(p.size_bytes or 0)
+        deleted_count += 1
+        repo.delete(p.id)
+
+    db.commit()
+    for k in keys_to_delete:
+        storage.delete_object(k)
+    return PhotoCleanupResponse(deleted_count=deleted_count, freed_bytes=freed_bytes)
 
 
 @router.delete("/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
