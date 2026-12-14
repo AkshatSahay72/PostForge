@@ -22,8 +22,8 @@ def _textured_photo(w: int = 960, h: int = 960) -> bytes:
 
 
 def test_quality_gate_rejects_small_image() -> None:
-    raw = _textured_photo(600, 600)
-    with pytest.raises(PhotoQualityError, match="800px"):
+    raw = _textured_photo(300, 300)
+    with pytest.raises(PhotoQualityError, match="400px"):
         preprocess_photo_pipeline(raw, enforce_quality_gate=True)
 
 

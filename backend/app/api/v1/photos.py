@@ -53,10 +53,8 @@ async def upload_photo(
         orig_bytes, enhanced_bytes, width, height, final_ctype = preprocess_photo_pipeline(
             raw_bytes,
             max_upload_bytes=settings.max_upload_size_bytes,
-            enforce_quality_gate=False,
+            enforce_quality_gate=True,
         )
-        if min(width, height) < 200:
-            raise PhotoQualityError("This image is too small to use. Please pick a clearer photo.")
     except PhotoQualityError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except ValueError as exc:

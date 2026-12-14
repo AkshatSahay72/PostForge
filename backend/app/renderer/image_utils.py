@@ -1,5 +1,6 @@
 import io
 import statistics
+from dataclasses import dataclass
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
@@ -8,23 +9,32 @@ class PhotoQualityError(ValueError):
     """Raised when an uploaded photo fails the quality gate with a coaching message."""
 
 
-def validate_photo_quality(img: Image.Image) -> None:
-    """Reject tiny images, screenshots, and heavily blurred photos with coaching messages."""
+@dataclass(frozen=True)
+class QualityCheckResult:
+    status: str  # "ok" | "low_confidence"
+    warning: str | None = None
+
+
+def validate_photo_quality(img: Image.Image) -> QualityCheckResult:
+    """Reject tiny (<400px), screenshot/terminal UI, and heavily blurred photos.
+
+    Borderline resolution (400-799px) or borderline sharpness returns low_confidence
+    instead of wrongly rejecting real phone/WhatsApp photos.
+    """
     w, h = img.size
-    if min(w, h) < 800:
+    short_side = min(w, h)
+    if short_side < 400:
         raise PhotoQualityError(
-            f"Photo resolution is too small ({w}x{h}; minimum 800px on the shortest side). "
+            f"Photo resolution is too small ({w}x{h}; minimum 400px on the shortest side). "
             "Take the photo closer or at higher camera quality."
         )
 
-    # Downsample to ~400px on long edge for fast heuristic checks
     probe = img.copy()
     probe.thumbnail((400, 400), Image.Resampling.BILINEAR)
     rgb = probe.convert("RGB")
     gray = rgb.convert("L")
+    hsv = rgb.convert("HSV")
 
-    # 1. Screenshot / flat UI graphic heuristic:
-    #    Camera photos have natural color/luma micro-variation; screenshots have large flat UI regions.
     px = list(rgb.getdata())
     pw, ph = rgb.size
     identical_neighbors = 0
@@ -34,15 +44,35 @@ def validate_photo_quality(img: Image.Image) -> None:
             identical_neighbors += 1
     flat_ratio = (identical_neighbors * 2) / total_pairs
 
-    stat = ImageStat.Stat(rgb)
-    mean_stddev = sum(stat.stddev) / 3.0
-    if mean_stddev < 8.0 or flat_ratio > 0.72:
+    gray_vals = list(gray.getdata())
+    dark_ratio = sum(1 for v in gray_vals if v < 40) / max(1, len(gray_vals))
+    bright_flat_ratio = sum(1 for v in gray_vals if v > 238) / max(1, len(gray_vals))
+
+    edges = gray.filter(ImageFilter.FIND_EDGES)
+    edge_vals = list(edges.getdata())
+    sharp_edge_ratio = sum(1 for e in edge_vals if e > 70) / max(1, len(edge_vals))
+
+    sat_mean = ImageStat.Stat(hsv).mean[1]
+    mean_stddev = sum(ImageStat.Stat(rgb).stddev) / 3.0
+
+    # Terminal screenshot: dark flat background + dense high-frequency text edges
+    is_terminal_screenshot = (
+        (dark_ratio > 0.45 and flat_ratio > 0.45 and sharp_edge_ratio > 0.08)
+        or (dark_ratio > 0.68 and sharp_edge_ratio > 0.05)
+    )
+    # UI screenshot: large flat regions or monochrome/bimodal UI blocks
+    is_ui_screenshot = (
+        mean_stddev < 8.0
+        or flat_ratio > 0.78
+        or (bright_flat_ratio > 0.65 and flat_ratio > 0.72)
+    )
+    if is_terminal_screenshot or is_ui_screenshot:
         raise PhotoQualityError(
             "This looks like a screenshot or graphic rather than a real product photo. "
             "Take the photo near a window with the product centered."
         )
 
-    # 2. Heavy blur heuristic via 3x3 Laplacian variance
+    # Heavy blur heuristic via 3x3 Laplacian variance
     laplacian_kernel = ImageFilter.Kernel(
         size=(3, 3),
         kernel=(0, 1, 0, 1, -4, 1, 0, 1, 0),
@@ -51,13 +81,24 @@ def validate_photo_quality(img: Image.Image) -> None:
     )
     lap = gray.filter(laplacian_kernel)
     lap_vals = list(lap.getdata())
-    # Sample every 2nd pixel for speed
     sampled = [v - 128 for v in lap_vals[::2]]
     lap_var = statistics.pvariance(sampled) if len(sampled) > 1 else 0.0
-    if lap_var < 18.0:
+    if lap_var < 12.0:
         raise PhotoQualityError(
             "Photo looks too blurry. Hold your phone steady and take the photo near a window with the product centered."
         )
+
+    if short_side < 800:
+        return QualityCheckResult(
+            status="low_confidence",
+            warning="Photo resolution is below 800px; accepted, though a closer photo will look even sharper.",
+        )
+    if lap_var < 20.0:
+        return QualityCheckResult(
+            status="low_confidence",
+            warning="Photo looks slightly soft; accepted.",
+        )
+    return QualityCheckResult(status="ok")
 
 
 def auto_enhance_photo(img: Image.Image) -> Image.Image:
