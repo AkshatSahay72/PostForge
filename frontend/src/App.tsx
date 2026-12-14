@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
+import { initThemeListener } from "./theme";
 import { BrandPage } from "./pages/BrandPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GrowthPage } from "./pages/GrowthPage";
@@ -19,9 +20,9 @@ function WakeBanner() {
   return (
     <div
       style={{
-        background: "#fef3c7",
-        color: "#92400e",
-        borderBottom: "1px solid #f59e0b",
+        background: "var(--warn-bg)",
+        color: "var(--warn-text)",
+        borderBottom: "1px solid var(--warn-border)",
         padding: "0.55rem 1rem",
         fontSize: "0.88rem",
         fontWeight: 600,
@@ -75,6 +76,7 @@ function ProtectedLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  useEffect(() => initThemeListener(), []);
   return (
     <AuthProvider>
       <BrowserRouter>

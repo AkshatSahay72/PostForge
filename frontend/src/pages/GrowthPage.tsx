@@ -17,7 +17,7 @@ function ScoreRing({ score, delta }: { score: number; delta: number | null }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
       <svg width="110" height="110" viewBox="0 0 110 110" aria-label={`Growth score ${score}`}>
-        <circle cx="55" cy="55" r={radius} fill="none" stroke="#e2e8f0" strokeWidth="10" />
+        <circle cx="55" cy="55" r={radius} fill="none" stroke="var(--border)" strokeWidth="10" />
         <circle
           cx="55"
           cy="55"
@@ -30,7 +30,7 @@ function ScoreRing({ score, delta }: { score: number; delta: number | null }) {
           strokeLinecap="round"
           transform="rotate(-90 55 55)"
         />
-        <text x="55" y="60" textAnchor="middle" fontSize="24" fontWeight="800" fill="#0f172a">
+        <text x="55" y="60" textAnchor="middle" fontSize="24" fontWeight="800" fill="var(--text)">
           {score}
         </text>
       </svg>
@@ -41,7 +41,7 @@ function ScoreRing({ score, delta }: { score: number; delta: number | null }) {
             style={{
               fontSize: "0.95rem",
               fontWeight: 700,
-              color: delta >= 0 ? "#166534" : "#dc2626",
+              color: delta >= 0 ? "var(--success)" : "var(--danger)",
             }}
           >
             {delta >= 0 ? `↑ +${delta}` : `↓ ${delta}`} vs last check

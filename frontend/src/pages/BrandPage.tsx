@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { api, BrandProfile, LanguageCode } from "../api";
+import { getThemeMode, setThemeMode, ThemeMode } from "../theme";
 
 export function BrandPage() {
   const [brand, setBrand] = useState<BrandProfile | null>(null);
+  const [themeMode, setLocalThemeMode] = useState<ThemeMode>(() => getThemeMode());
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +76,29 @@ export function BrandPage() {
     <div className="page-container">
       <h2>Brand Settings</h2>
       {error && <div className="error-box">{error}</div>}
-      {saved && <div className="card" style={{ background: "var(--ok-bg)" }}>{saved}</div>}
+      {saved && <div className="card" style={{ background: "var(--ok-bg)", color: "var(--ok-text)" }}>{saved}</div>}
+
+      <div className="card">
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="theme-mode-select">App Theme</label>
+          <div className="chip-row" role="radiogroup" aria-label="App Theme">
+            {(["system", "light", "dark"] as ThemeMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`btn ${themeMode === m ? "btn-primary" : ""}`}
+                aria-pressed={themeMode === m}
+                onClick={() => {
+                  setLocalThemeMode(m);
+                  setThemeMode(m);
+                }}
+              >
+                {m === "system" ? "System" : m === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
 
       <form onSubmit={onSave} className="card">
         <div className="field">
