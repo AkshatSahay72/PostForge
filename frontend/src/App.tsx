@@ -3,10 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FolderOpen, Home, LogOut, Palette, PlusCircle, Settings, TrendingUp, User } from "lucide-react";
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { subscribeWakeStatus } from "./api";
+import { pingHealth, subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
+import { TopProgressBar } from "./components/TopProgressBar";
 import { LoginPage } from "./pages/LoginPage";
 import { ThemeMode, getThemeMode, initThemeListener, setThemeMode } from "./theme";
+import { restoreQueryCache, saveQueryCache } from "./utils/idbQueryCache";
 
 const BrandPage = lazy(() => import("./pages/BrandPage").then((m) => ({ default: m.BrandPage })));
 const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
@@ -46,7 +48,7 @@ function WakeBanner() {
         textAlign: "center",
       }}
     >
-      Server is waking up (free tier cold start)... retrying automatically.
+      Getting things ready... server is waking up, retrying automatically.
     </div>
   );
 }
@@ -189,6 +191,20 @@ export function App() {
   useEffect(() => initThemeListener(), []);
 
   useEffect(() => {
+    void pingHealth();
+    void restoreQueryCache(queryClient);
+    let timer: number | undefined;
+    const unsub = queryClient.getQueryCache().subscribe(() => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void saveQueryCache(queryClient), 800);
+    });
+    return () => {
+      unsub();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const onResize = () => {
@@ -217,6 +233,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
+          <TopProgressBar />
           <WakeBanner />
           <Suspense fallback={<div className="page-container"><div className="card skeleton-card" style={{ height: 240 }} /></div>}>
             <Routes>

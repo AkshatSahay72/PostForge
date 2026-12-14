@@ -1,8 +1,26 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, LanguageCode, PhotoItem, TemplateItem } from "../api";
+import { api, LanguageCode, MomentType, PhotoItem, PostIntent, StyleLevel, TemplateItem } from "../api";
 import { runBrowserPhotoInsight } from "../services/browserInsight";
 import { compressImageFile } from "../utils/imageCompress";
+
+const MOMENT_CHIPS: Array<{ id: MomentType; label: string; sample: string }> = [
+  { id: "fresh_stock", label: "Fresh Stock", sample: "Fresh stock just arrived at our counter today" },
+  { id: "bought_today", label: "Bought Today", sample: "Picked up fresh supplies for our customers today" },
+  { id: "behind_the_scenes", label: "Behind the Scenes", sample: "Preparing orders for our regular customers" },
+  { id: "thank_you", label: "Thank You", sample: "Grateful to everyone who visited our shop today" },
+  { id: "shop_update", label: "Shop Update", sample: "Open and ready to serve you today" },
+  { id: "working_on", label: "Working On", sample: "Busy putting together today's orders" },
+];
+
+const WAITING_TIPS = [
+  "Tip: Plain photos of real work get great engagement on WhatsApp Status.",
+  "Tip: Posting 3 times a week keeps regular customers coming back.",
+  "Tip: Natural daylight near your shop entrance makes products pop.",
+  "Tip: You can switch between Plain, Simple, and Designed looks anytime.",
+];
+
+type GenStep = "uploaded" | "reading_photo" | "writing_words" | "designing" | "final_touches";
 
 export function NewPostPage() {
   const navigate = useNavigate();
@@ -17,6 +35,22 @@ export function NewPostPage() {
     (searchParams.get("lang") as LanguageCode) || "en"
   );
   const [description, setDescription] = useState(searchParams.get("prefill") || "");
+  const deferredDescription = useDeferredValue(description);
+  const [intent, setIntent] = useState<PostIntent>(
+    searchParams.get("intent") === "moment" ? "moment" : "promo"
+  );
+  const [momentType, setMomentType] = useState<MomentType>(
+    (searchParams.get("moment_type") as MomentType) || "fresh_stock"
+  );
+  const [styleLevel, setStyleLevel] = useState<StyleLevel>(
+    (searchParams.get("style_level") as StyleLevel) ||
+      (searchParams.get("intent") === "moment" ? "plain" : "designed")
+  );
+  const [showDateStamp, setShowDateStamp] = useState(false);
+  const [genStep, setGenStep] = useState<GenStep | null>(null);
+  const [tipIdx, setTipIdx] = useState(0);
+  const [slowNote, setSlowNote] = useState(false);
+  const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadStage, setUploadStage] = useState<string>("");
@@ -53,12 +87,12 @@ export function NewPostPage() {
     const instantUrl = URL.createObjectURL(rawFile);
     setLocalPreviewUrl(instantUrl);
     setUploading(true);
-    setUploadStage("Preparing photo...");
+    setGenStep("reading_photo");
+    setUploadStage("Analyzing photo on your device...");
     setUploadError(null);
     setError(null);
     try {
       const compressed = await compressImageFile(rawFile, 2000, 0.85);
-      setUploadStage("Analyzing photo on your device...");
       const insight = await runBrowserPhotoInsight(compressed, "retail", (msg) => setUploadStage(msg));
       setUploadStage("Uploading photo...");
       const created = await api.uploadPhoto(compressed, {
@@ -67,8 +101,10 @@ export function NewPostPage() {
       });
       setPhotos((prev) => [created, ...prev]);
       setSelectedPhotoId(created.id);
+      setGenStep("uploaded");
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Upload failed");
+      setGenStep(null);
     } finally {
       setUploading(false);
       setUploadStage("");
@@ -97,6 +133,37 @@ export function NewPostPage() {
     }
   };
 
+  const onVoiceInput = () => {
+    const SpeechRec = (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof SpeechRec !== "function") return;
+    const rec = new (SpeechRec as new () => {
+      lang: string;
+      interimResults: boolean;
+      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onend: () => void;
+      onerror: () => void;
+      start: () => void;
+    })();
+    rec.lang = language === "hi" ? "hi-IN" : language === "pa" ? "pa-IN" : "en-IN";
+    rec.interimResults = false;
+    setListening(true);
+    rec.onresult = (ev) => {
+      const text = ev.results?.[0]?.[0]?.transcript || "";
+      if (text) setDescription((prev) => (prev ? `${prev} ${text}` : text));
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.start();
+  };
+
+  const hasSpeech =
+    typeof window !== "undefined" &&
+    Boolean(
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+        (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+    );
+
   const onGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPhotoId) {
@@ -105,18 +172,33 @@ export function NewPostPage() {
     }
     setBusy(true);
     setError(null);
+    setSlowNote(false);
+    setGenStep("writing_words");
+    const tipTimer = window.setInterval(() => setTipIdx((i) => (i + 1) % WAITING_TIPS.length), 2800);
+    const slowTimer = window.setTimeout(() => setSlowNote(true), 4500);
+    const designTimer = window.setTimeout(() => setGenStep("designing"), 1400);
     try {
       const post = await api.createPost({
         photo_id: selectedPhotoId,
-        description,
-        template_id: selectedTemplate || undefined,
+        description: description.trim() || MOMENT_CHIPS.find((c) => c.id === momentType)?.sample || "Fresh update from our shop",
+        template_id: intent === "promo" ? selectedTemplate || undefined : undefined,
         language,
+        intent,
+        moment_type: intent === "moment" ? momentType : undefined,
+        style_level: styleLevel,
+        show_date_stamp: showDateStamp,
       });
+      setGenStep("final_touches");
       navigate(`/posts/${post.id}`, { state: { initialPost: post } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generation failed");
     } finally {
+      window.clearInterval(tipTimer);
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(designTimer);
       setBusy(false);
+      setGenStep(null);
+      setSlowNote(false);
     }
   };
 
@@ -255,16 +337,101 @@ export function NewPostPage() {
         </div>
 
         <div className="card">
+          <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.85rem" }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${intent === "moment" ? "btn-primary" : ""}`}
+              style={{ flex: 1 }}
+              onClick={() => {
+                setIntent("moment");
+                setStyleLevel("plain");
+              }}
+            >
+              Daily Moment
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${intent === "promo" ? "btn-primary" : ""}`}
+              style={{ flex: 1 }}
+              onClick={() => {
+                setIntent("promo");
+                setStyleLevel("designed");
+              }}
+            >
+              Promo Post
+            </button>
+          </div>
+
+          {intent === "moment" && (
+            <div className="field">
+              <label>Quick Moment Type</label>
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                {MOMENT_CHIPS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`btn btn-sm ${momentType === c.id ? "btn-primary" : ""}`}
+                    onClick={() => {
+                      setMomentType(c.id);
+                      if (!description.trim()) setDescription(c.sample);
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="field">
-            <label>2. What do you want to say?</label>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+              <label>2. What do you want to say?</label>
+              {hasSpeech && (
+                <button type="button" className="btn btn-sm" onClick={onVoiceInput} disabled={listening}>
+                  {listening ? "Listening..." : "Speak"}
+                </button>
+              )}
+            </div>
             <textarea
               className="textarea"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Fresh stock arrived today! 20% off this weekend — visit our store or call to order."
-              required
+              placeholder={
+                intent === "moment"
+                  ? "Optional: e.g. Just unpacked fresh items at our counter today."
+                  : "e.g. Fresh stock arrived today! Visit our store or call to order."
+              }
+              required={intent === "promo"}
             />
           </div>
+
+          <div className="field">
+            <label>Style Level</label>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              {(["plain", "simple", "designed"] as StyleLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  className={`btn btn-sm ${styleLevel === lvl ? "btn-primary" : ""}`}
+                  style={{ flex: 1, textTransform: "capitalize" }}
+                  onClick={() => setStyleLevel(lvl)}
+                >
+                  {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {styleLevel !== "designed" && (
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem", fontSize: "0.9rem" }}>
+              <input
+                type="checkbox"
+                checked={showDateStamp}
+                onChange={(e) => setShowDateStamp(e.target.checked)}
+              />
+              Add today&apos;s date stamp
+            </label>
+          )}
 
           <div className="grid-2">
             <div className="field">
@@ -281,25 +448,73 @@ export function NewPostPage() {
                 <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
               </select>
             </div>
-            <div className="field">
-              <label htmlFor="new-post-tpl">Template</label>
-              <select
-                id="new-post-tpl"
-                className="select"
-                value={selectedTemplate}
-                onChange={(e) => setSelectedTemplate(e.target.value)}
-              >
-                {templates.map((t) => (
-                  <option key={t.slug} value={t.slug}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {intent === "promo" && (
+              <div className="field">
+                <label htmlFor="new-post-tpl">Template</label>
+                <select
+                  id="new-post-tpl"
+                  className="select"
+                  value={selectedTemplate}
+                  onChange={(e) => setSelectedTemplate(e.target.value)}
+                >
+                  {templates.map((t) => (
+                    <option key={t.slug} value={t.slug}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
-          <button className="btn btn-primary" type="submit" disabled={busy} style={{ width: "100%" }}>
-            {busy ? "Generating post..." : "Generate Branded Post"}
+          {busy && (localPreviewUrl || selectedPhoto?.url) && (
+            <div
+              className="card"
+              style={{
+                padding: 0,
+                overflow: "hidden",
+                position: "relative",
+                marginBottom: "0.85rem",
+                background: "#0f172a",
+              }}
+            >
+              <img
+                src={localPreviewUrl || selectedPhoto?.url}
+                alt="Draft preview"
+                style={{ width: "100%", maxHeight: 260, objectFit: "cover", opacity: 0.72, display: "block" }}
+              />
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  background: "linear-gradient(to top, rgba(15,23,42,0.88), transparent 60%)",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "flex-end",
+                  padding: "0.9rem",
+                  color: "#fff",
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: "1.05rem" }}>
+                  {deferredDescription || "Creating your post..."}
+                </div>
+                <div style={{ fontSize: "0.82rem", opacity: 0.9, marginTop: "0.25rem" }}>
+                  Step: {genStep === "writing_words" ? "Writing words..." : genStep === "designing" ? "Designing layout..." : "Final touches..."}
+                  {slowNote ? " (Server warming up, hang tight!)" : ""}
+                </div>
+                <div style={{ fontSize: "0.78rem", opacity: 0.8, marginTop: "0.2rem" }}>
+                  {WAITING_TIPS[tipIdx]}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <button className="btn btn-primary" type="submit" disabled={busy || uploading} style={{ width: "100%" }}>
+            {busy
+              ? "Creating your post..."
+              : intent === "moment"
+              ? "Share Today's Moment"
+              : "Generate Branded Post"}
           </button>
         </div>
       </form>

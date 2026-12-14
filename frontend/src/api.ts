@@ -225,6 +225,32 @@ function notifyWake(waking: boolean): void {
   wakeListeners.forEach((fn) => fn(waking));
 }
 
+export type ActiveRequestListener = (count: number) => void;
+const activeReqListeners = new Set<ActiveRequestListener>();
+let activeReqCount = 0;
+
+export function subscribeActiveRequests(listener: ActiveRequestListener): () => void {
+  activeReqListeners.add(listener);
+  listener(activeReqCount);
+  return () => activeReqListeners.delete(listener);
+}
+
+function changeActiveRequests(delta: number): void {
+  activeReqCount = Math.max(0, activeReqCount + delta);
+  activeReqListeners.forEach((fn) => fn(activeReqCount));
+}
+
+export async function pingHealth(): Promise<void> {
+  const healthUrl = API_BASE.startsWith("http")
+    ? `${new URL(API_BASE).origin}/health`
+    : "/health";
+  try {
+    await fetchWithWakeRetry(healthUrl, { method: "GET" });
+  } catch {
+    // Non-fatal wake ping
+  }
+}
+
 async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Response> {
   const backoffs = [2000, 4000, 6000];
   let slowTimer: number | undefined;
@@ -245,6 +271,7 @@ async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Respo
   };
 
   try {
+    changeActiveRequests(1);
     startSlowTimer();
     for (let attempt = 0; attempt <= backoffs.length; attempt++) {
       try {
@@ -268,6 +295,7 @@ async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Respo
     }
     throw new Error("Server unreachable");
   } finally {
+    changeActiveRequests(-1);
     clearSlowTimer();
     if (showedWake) {
       notifyWake(false);

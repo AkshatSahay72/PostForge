@@ -1044,3 +1044,9 @@ body[data-keyboard-open="true"] .sticky-bottom-bar {
   gap: 0.5rem;
   margin-top: 0.75rem;
 }
+
+@keyframes pf-progress {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(60%); }
+  100% { transform: translateX(240%); }
+}
