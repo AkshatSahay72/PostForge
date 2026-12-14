@@ -1,17 +1,20 @@
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { FolderOpen, Home, LogOut, Palette, PlusCircle, Settings, TrendingUp, User } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { subscribeWakeStatus } from "./api";
 import { AuthProvider, useAuth } from "./auth";
-import { initThemeListener } from "./theme";
 import { BrandPage } from "./pages/BrandPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GrowthPage } from "./pages/GrowthPage";
+import { LibraryPage } from "./pages/LibraryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NewPostPage } from "./pages/NewPostPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { PhotosPage } from "./pages/PhotosPage";
 import { PostEditorPage } from "./pages/PostEditorPage";
 import { TemplatesPage } from "./pages/TemplatesPage";
+import { ThemeMode, getThemeMode, initThemeListener, setThemeMode } from "./theme";
 
 function WakeBanner() {
   const [waking, setWaking] = useState(false);
@@ -19,6 +22,7 @@ function WakeBanner() {
   if (!waking) return null;
   return (
     <div
+      role="status"
       style={{
         background: "var(--warn-bg)",
         color: "var(--warn-text)",
@@ -34,6 +38,70 @@ function WakeBanner() {
   );
 }
 
+function ProfileMenu({ shopName, onLogout }: { shopName: string; onLogout: () => void }) {
+  const navigate = useNavigate();
+  const [themeMode, setLocalTheme] = useState<ThemeMode>(() => getThemeMode());
+
+  const changeTheme = (mode: ThemeMode) => {
+    setLocalTheme(mode);
+    setThemeMode(mode);
+  };
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="btn btn-icon"
+          aria-label={`Profile and settings for ${shopName}`}
+        >
+          <User size={20} aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="menu-content" align="end" sideOffset={8}>
+          <DropdownMenu.Label className="menu-label">{shopName}</DropdownMenu.Label>
+          <DropdownMenu.Separator className="menu-separator" />
+          <DropdownMenu.Label className="menu-sublabel">Theme</DropdownMenu.Label>
+          <div className="menu-theme-row">
+            {(["system", "light", "dark"] as ThemeMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`btn btn-sm ${themeMode === m ? "btn-primary" : ""}`}
+                onClick={() => changeTheme(m)}
+              >
+                {m === "system" ? "Auto" : m === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </div>
+          <DropdownMenu.Separator className="menu-separator" />
+          <DropdownMenu.Item className="menu-item" onSelect={() => navigate("/brand")}>
+            <Palette size={16} aria-hidden="true" />
+            <span>Brand &amp; Theme</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className="menu-item" onSelect={() => navigate("/onboarding")}>
+            <Settings size={16} aria-hidden="true" />
+            <span>Shop Profile</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="menu-separator" />
+          <DropdownMenu.Item className="menu-item menu-item-danger" onSelect={onLogout}>
+            <LogOut size={16} aria-hidden="true" />
+            <span>Sign Out</span>
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+const NAV_ITEMS = [
+  { to: "/", label: "Home", icon: Home, end: true, emphasized: false },
+  { to: "/new", label: "Create", icon: PlusCircle, end: false, emphasized: true },
+  { to: "/growth", label: "Growth", icon: TrendingUp, end: false, emphasized: false },
+  { to: "/library", label: "Library", icon: FolderOpen, end: false, emphasized: false },
+];
+
 function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
@@ -43,38 +111,63 @@ function ProtectedLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <span className="brand-title">PostForge • {user.shop_name}</span>
-        <button className="btn btn-sm" onClick={logout}>
-          Sign Out
-        </button>
-      </header>
-      {!isPostEditor && (
-        <nav className="nav-links" aria-label="Main navigation">
-          <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            Dashboard
-          </NavLink>
-          <NavLink to="/new" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            New Post
-          </NavLink>
-          <NavLink to="/growth" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            My Growth
-          </NavLink>
-          <NavLink to="/photos" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            Photos
-          </NavLink>
-          <NavLink to="/templates" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            Templates
-          </NavLink>
-          <NavLink to="/brand" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            Brand
-          </NavLink>
-          <NavLink to="/onboarding" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-            Onboarding
-          </NavLink>
+      <aside className="desktop-sidebar" aria-label="Sidebar navigation">
+        <div className="sidebar-brand">
+          <span className="logo-badge" aria-hidden="true">PF</span>
+          <span className="sidebar-brand-name">{user.shop_name}</span>
+        </div>
+        <nav className="sidebar-nav">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  `sidebar-link ${isActive ? "active" : ""} ${item.emphasized ? "emphasized" : ""}`
+                }
+              >
+                <Icon size={20} aria-hidden="true" />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
         </nav>
-      )}
-      <main>{children}</main>
+      </aside>
+
+      <div className="app-main-col">
+        <header className="topbar">
+          <div className="topbar-left">
+            <span className="logo-badge mobile-only-badge" aria-hidden="true">PF</span>
+            <span className="brand-title">{user.shop_name}</span>
+          </div>
+          <ProfileMenu shopName={user.shop_name} onLogout={logout} />
+        </header>
+
+        <main className="main-content">{children}</main>
+
+        {!isPostEditor && (
+          <nav className="bottom-nav" aria-label="Bottom navigation">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    `bottom-nav-item ${isActive ? "active" : ""} ${item.emphasized ? "emphasized" : ""}`
+                  }
+                >
+                  <Icon size={20} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+        )}
+      </div>
     </div>
   );
 }
@@ -113,70 +206,15 @@ export function App() {
         <WakeBanner />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/"
-            element={
-              <ProtectedLayout>
-                <DashboardPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/onboarding"
-            element={
-              <ProtectedLayout>
-                <OnboardingPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/new"
-            element={
-              <ProtectedLayout>
-                <NewPostPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/posts/:id"
-            element={
-              <ProtectedLayout>
-                <PostEditorPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/growth"
-            element={
-              <ProtectedLayout>
-                <GrowthPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/photos"
-            element={
-              <ProtectedLayout>
-                <PhotosPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/templates"
-            element={
-              <ProtectedLayout>
-                <TemplatesPage />
-              </ProtectedLayout>
-            }
-          />
-          <Route
-            path="/brand"
-            element={
-              <ProtectedLayout>
-                <BrandPage />
-              </ProtectedLayout>
-            }
-          />
+          <Route path="/" element={<ProtectedLayout><DashboardPage /></ProtectedLayout>} />
+          <Route path="/onboarding" element={<ProtectedLayout><OnboardingPage /></ProtectedLayout>} />
+          <Route path="/new" element={<ProtectedLayout><NewPostPage /></ProtectedLayout>} />
+          <Route path="/posts/:id" element={<ProtectedLayout><PostEditorPage /></ProtectedLayout>} />
+          <Route path="/growth" element={<ProtectedLayout><GrowthPage /></ProtectedLayout>} />
+          <Route path="/library" element={<ProtectedLayout><LibraryPage /></ProtectedLayout>} />
+          <Route path="/photos" element={<ProtectedLayout><PhotosPage /></ProtectedLayout>} />
+          <Route path="/templates" element={<ProtectedLayout><TemplatesPage /></ProtectedLayout>} />
+          <Route path="/brand" element={<ProtectedLayout><BrandPage /></ProtectedLayout>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

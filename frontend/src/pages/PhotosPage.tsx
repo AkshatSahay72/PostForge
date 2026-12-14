@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, PhotoItem } from "../api";
 
-export function PhotosPage() {
+export function PhotosPage({ embedded = false }: { embedded?: boolean }) {
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,8 +44,8 @@ export function PhotosPage() {
   };
 
   return (
-    <div className="page-container">
-      <h2>Photo Library</h2>
+    <div className={embedded ? "" : "page-container"}>
+      {!embedded && <h2>Photo Library</h2>}
       {error && <div className="error-box">{error}</div>}
       <div className="card">
         <label className="upload-btn">

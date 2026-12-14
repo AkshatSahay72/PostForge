@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, TemplateItem } from "../api";
 
-export function TemplatesPage() {
+export function TemplatesPage({ embedded = false }: { embedded?: boolean }) {
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -16,8 +16,8 @@ export function TemplatesPage() {
   }, []);
 
   return (
-    <div className="page-container">
-      <h2>Templates</h2>
+    <div className={embedded ? "" : "page-container"}>
+      {!embedded && <h2>Templates</h2>}
       {error && <div className="error-box">{error}</div>}
       <div className="grid-2">
         {templates.map((t) => (

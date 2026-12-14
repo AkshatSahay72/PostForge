@@ -61,8 +61,9 @@ export function LoginPage() {
         <form onSubmit={onSubmit}>
           {mode === "invite" && (
             <div className="field">
-              <label>Invite Code</label>
+              <label htmlFor="login-invite">Invite Code</label>
               <input
+                id="login-invite"
                 className="input"
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
@@ -72,8 +73,9 @@ export function LoginPage() {
             </div>
           )}
           <div className="field">
-            <label>Email</label>
+            <label htmlFor="login-email">Email</label>
             <input
+              id="login-email"
               className="input"
               type="email"
               value={email}
@@ -82,8 +84,9 @@ export function LoginPage() {
             />
           </div>
           <div className="field">
-            <label>Password</label>
+            <label htmlFor="login-password">Password</label>
             <input
+              id="login-password"
               className="input"
               type="password"
               minLength={8}

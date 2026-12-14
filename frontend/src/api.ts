@@ -95,6 +95,7 @@ export interface PostVariantPreview {
   template_id: string;
   template_name: string;
   preview_url: string;
+  thumb_url?: string | null;
   recipe?: RecipeConfig | null;
 }
 
@@ -154,6 +155,7 @@ export interface PostItem {
   current_version: number;
   revision_count: number;
   preview_url: string;
+  thumb_url?: string | null;
   config_json: Record<string, unknown>;
   warnings: RenderWarning[];
   variants?: PostVariantPreview[];
