@@ -275,6 +275,39 @@ def draw_subtle_dot_pattern(
             d.ellipse([(x - rad, y - rad), (x + rad, y + rad)], fill=(r, g, b, a))
 
 
+def _draw_blurred_text_shadow(
+    layer: Image.Image,
+    pos: tuple[int, int],
+    text: str,
+    font: ImageFont.ImageFont,
+    offset: tuple[int, int],
+    *,
+    shadow_rgb: RGB = (8, 12, 24),
+    opacity: int = 125,
+    blur_radius: int = 8,
+) -> None:
+    """Draw a soft Gaussian-blurred shadow on a tight temporary layer (no hard doubled text)."""
+    if offset == (0, 0) or not text:
+        return
+    d_tmp = ImageDraw.Draw(layer)
+    tb = d_tmp.textbbox((0, 0), text, font=font)
+    tw = max(1, int(tb[2] - tb[0]))
+    th = max(1, int(tb[3] - tb[1]))
+    pad = max(16, blur_radius * 2 + max(abs(offset[0]), abs(offset[1])) + 4)
+    tile = Image.new("RGBA", (tw + 2 * pad, th + 2 * pad), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tile)
+    td.text(
+        (pad - tb[0] + offset[0], pad - tb[1] + offset[1]),
+        text,
+        font=font,
+        fill=(*shadow_rgb, opacity),
+    )
+    tile = tile.filter(ImageFilter.GaussianBlur(radius=max(2, blur_radius)))
+    dest_x = pos[0] + tb[0] - pad
+    dest_y = pos[1] + tb[1] - pad
+    layer.alpha_composite(tile, dest=(dest_x, dest_y))
+
+
 def draw_text_line_with_effects(
     layer: Image.Image,
     pos: tuple[int, int],
@@ -286,10 +319,12 @@ def draw_text_line_with_effects(
     highlight_hex: str | None = None,
     highlight_chip_bg: str | None = None,
     shadow_offset: tuple[int, int] = (0, 4),
+    shadow_blur: int = 8,
+    shadow_rgb: RGB = (8, 12, 24),
     stroke_width: int = 0,
     stroke_hex: str = "#0B1120",
 ) -> None:
-    """Render a line of text with optional shadow, stroke, and highlighted-word accent/chip."""
+    """Render a line of text with optional blurred shadow, stroke, and highlighted-word accent/chip."""
     d = ImageDraw.Draw(layer)
     x, y = pos
     fill_rgb = hex_to_rgb(fill_hex)
@@ -299,11 +334,14 @@ def draw_text_line_with_effects(
     target = (highlight_word or "").strip()
     if not target or not highlight_hex:
         if shadow_offset != (0, 0):
-            d.text(
-                (x + shadow_offset[0], y + shadow_offset[1]),
+            _draw_blurred_text_shadow(
+                layer,
+                (x, y),
                 line,
-                font=font,
-                fill=(8, 12, 24, 150),
+                font,
+                shadow_offset,
+                shadow_rgb=shadow_rgb,
+                blur_radius=shadow_blur,
             )
         d.text(
             (x, y),
@@ -340,11 +378,14 @@ def draw_text_line_with_effects(
 
         word_rgb = hex_to_rgb(highlight_hex) if is_match else fill_rgb
         if shadow_offset != (0, 0) and not (is_match and highlight_chip_bg):
-            d.text(
-                (cursor_x + shadow_offset[0], y + shadow_offset[1]),
+            _draw_blurred_text_shadow(
+                layer,
+                (cursor_x, y),
                 word,
-                font=font,
-                fill=(8, 12, 24, 150),
+                font,
+                shadow_offset,
+                shadow_rgb=shadow_rgb,
+                blur_radius=shadow_blur,
             )
         d.text(
             (cursor_x, y),

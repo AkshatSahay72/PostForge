@@ -708,18 +708,23 @@ def render_layered(
             local_scrim = gradient_scrim(
                 canvas_w,
                 canvas_h,
-                _darken_hex(palette["primary"], 0.55),
+                _darken_hex(palette["primary"], 0.45),
                 start_ratio=max(0.0, (rect.y1 - 40) / canvas_h),
                 end_ratio=min(1.0, rect.y2 / canvas_h),
-                max_alpha=225,
+                max_alpha=235,
             )
             canvas.alpha_composite(local_scrim)
-            chosen_fg, switched, _ = ensure_wcag_aa(
+            sampled_after = _sample_region_rgb(canvas, rect)
+            chosen_fg, switched, achieved_ratio = ensure_wcag_aa(
                 palette["on_primary"],
-                _sample_region_rgb(canvas, rect),
+                sampled_after,
                 palette,
                 large_text=is_large_text,
             )
+            if achieved_ratio < target_ratio:
+                chosen_fg = compute_on_color(
+                    f"#{sampled_after[0]:02X}{sampled_after[1]:02X}{sampled_after[2]:02X}"
+                )
             warnings.append(
                 RenderWarning(
                     code="contrast_band_added",
@@ -765,6 +770,9 @@ def render_layered(
                 else:
                     hl_color, _, _ = ensure_wcag_aa(accent_hex, bg_rgb, palette, large_text=True)
 
+            fg_r, fg_g, fg_b = hex_to_rgb(chosen_fg)
+            fg_lum = (0.299 * fg_r + 0.587 * fg_g + 0.114 * fg_b)
+            shadow_rgb_auto = (8, 12, 24) if fg_lum > 140 else (248, 250, 252)
             draw_text_line_with_effects(
                 text_layer,
                 (line_x, cursor_y),
@@ -773,7 +781,9 @@ def render_layered(
                 chosen_fg,
                 highlight_word=highlight_word if is_headline else None,
                 highlight_hex=hl_color,
-                shadow_offset=(0, 6) if zone.kind != "badge" else (0, 0),
+                shadow_offset=(0, 4) if zone.kind != "badge" else (0, 0),
+                shadow_blur=10,
+                shadow_rgb=shadow_rgb_auto,
                 stroke_width=max(2, fitted.font_size // 28) if (is_headline and zone.overlaps_photo) else 0,
             )
             cursor_y += fitted.line_height
